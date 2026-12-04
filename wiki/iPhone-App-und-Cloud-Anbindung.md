@@ -1,8 +1,8 @@
 # iPhone-App und Cloud-Anbindung
 
-**Stand: 9. November 2026.** Architektur und Konfiguration wurden anhand des
-eingerichteten App-/Site-Quellcodes geprüft. Die Hosting- und Preisangaben wurden
-am selben Tag mit der offiziellen OpenAI-Dokumentation abgeglichen.
+Die Angaben zu Architektur, Konfiguration, Hosting und Preisen wurden am
+9. November 2026 geprüft. Die Betriebsdokumentation enthält zusätzlich die am
+4. Dezember 2026 behobene Störung bei der Übertragung der Stationsdaten.
 
 ## Zweck und Datenweg
 
@@ -52,6 +52,38 @@ gilt wegen der zusätzlichen Publikations-, SSH- und Abfragezeiten ein Budget
 von 40 Sekunden. Neue gemeldete Fehler werden unmittelbar übernommen.
 Cloud-Erreichbarkeit und OCPP-Erreichbarkeit des bestehenden Ladebackends sind
 verschiedene Zustände.
+
+## 4. Dezember 2026 – Veraltete Stationsdaten auf dem iPhone
+
+Die App öffnete sich und konnte ihren Status abrufen. Der letzte gespeicherte
+Stationswert stammte jedoch vom **3. Dezember um 23:50 Uhr MEZ**. Der Raspberry
+konnte die QC45 weiterhin auslesen. Die Station meldete für OCPP `ready`.
+
+**Ursache.** Der Datendienst `qc45-app.service` lief, protokollierte aber bei
+jedem Upload einen `HTTPError`. Eine echte Stationsmeldung an `POST /api/ingest`
+lieferte HTTP 403 mit Cloudflare-Fehler `1010`. Cloudflare lehnte die
+Standardkennung von Python `urllib` ab. Mit denselben Zugangsdaten und der
+Programmkennung `User-Agent: SGS-QC45/1.0` bestätigte der Server die nächste
+Testmeldung mit HTTP 200. [Cloudflare-Dokumentation zu Fehler 1010](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1010/)
+
+**Reparatur und Prüfung.** Die Programmkennung wurde in der Sendefunktion von
+`qc45-agent.py` auf dem Raspberry hinterlegt. Nach Sicherung der vorherigen
+Datei startete der Datendienst am 4. Dezember um 14:37 Uhr MEZ neu. Der
+automatische Start beim Hochfahren ist aktiviert. Alle sieben Tests des
+Datensammlers bestanden, einschließlich der Prüfung der ausgehenden Kennung.
+
+Im Livebetrieb bestätigte der Server vier aufeinanderfolgende Uploads um
+**14:37:32, 14:37:43, 14:37:53 und 14:38:07 Uhr MEZ** mit HTTP 200. Der
+Zeitstempel `latest.receivedAt` in der App-Datenbank rückte vor. Auch die
+Statusabfragen der iPhone-App an `GET /api/native/status` erhielten HTTP 200.
+
+**Bei erneutem Auftreten** zuerst den Empfangszeitpunkt `latest.receivedAt`
+prüfen. Ein erfolgreicher Statusabruf auf dem iPhone kann auch alte Daten
+liefern. Auf dem Raspberry zeigt `journalctl -u qc45-app.service --since "10 minutes ago"`,
+ob der Dienst Übertragungen bestätigt oder Fehler meldet. Bei Fehler `1010`
+nach einem Update oder einer Neuinstallation die Programmkennung der
+installierten Sammlerversion prüfen. Die Behebung ist bestätigt, sobald mehrere
+reguläre Uploads ankommen und der gespeicherte Empfangszeitpunkt weiterläuft.
 
 ## Zugangsschutz
 
