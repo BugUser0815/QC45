@@ -304,6 +304,21 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
         return "";
     }
 
+    String sessionIdTag(int connector) throws Exception {
+        Object sat = satellite(connector);
+        Method active = findMethod(sat.getClass(), "getActiveTransaction");
+        if (active == null) return idTag(connector);
+        return transactionIdTag(active.invoke(sat));
+    }
+
+    static String transactionIdTag(Object transaction) throws Exception {
+        if (transaction == null) return "";
+        Method clientId = findMethod(transaction.getClass(), "getClientId");
+        if (clientId == null) return "";
+        Object value = clientId.invoke(transaction);
+        return value instanceof String ? ((String) value).trim() : "";
+    }
+
     public boolean remoteStarted() throws Exception {
         return ((Boolean) centralClass.getMethod("isRemoteStarted").invoke(central())).booleanValue();
     }

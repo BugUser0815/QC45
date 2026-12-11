@@ -23,6 +23,22 @@ public final class ReflectionQC45Test {
     }
 
     @Test
+    public void dcIdentifierUsesTheActiveTransactionClientId() throws Exception {
+        assertEquals("001234ABCDEF", ReflectionQC45.transactionIdTag(new ClientTransaction("001234ABCDEF")));
+        assertEquals("04A1B2C3", ReflectionQC45.transactionIdTag(new ClientTransaction("04A1B2C3")));
+        assertEquals("", ReflectionQC45.transactionIdTag(new ClientTransaction(null)));
+        assertEquals("", ReflectionQC45.transactionIdTag(null));
+        assertEquals("", ReflectionQC45.transactionIdTag(new Object()));
+    }
+
+    private static final class ClientTransaction {
+        private final String clientId;
+        ClientTransaction(String clientId) { this.clientId = clientId; }
+        public String getClientId() { return clientId; }
+        public String getUniqueId() { return "1234"; }
+    }
+
+    @Test
     public void zeroTargetCanNeverAuthorizeCcsControl() {
         assertTrue(!ReflectionQC45.ccsControlAuthorized(0, true, true, true));
     }
