@@ -676,18 +676,23 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
 
     // Only the native session observed at start or a matching live OCPP ID
     // can authorize an automatic stop. A connector mapping alone can be stale.
-    static boolean matchesTimedStop(Object tx, int transactionId, String localId) throws Exception {
+    static String timedStopTarget(Object tx, int transactionId, String localId) throws Exception {
         String identity = transactionIdentity(tx);
-        if (identity == null || transactionId < 0) return false;
-        if (localId != null) return localId.equals(identity);
-        String[] names = {"getCentralSystemTransactionId", "getNmsTransactionId", "getTransactionId"};
+        if (identity == null || transactionId < 0) return null;
+        if (localId != null && !localId.equals(identity)) return null;
+        String[] names = {"getCentralSystemTransactionId", "getNmsTransactionId"};
         for (String name : names) {
             Method method = findMethod(tx.getClass(), name);
             if (method == null) continue;
             Object value = method.invoke(tx);
-            if (value != null && String.valueOf(transactionId).equals(String.valueOf(value).trim())) return true;
+            if (value == null || "-1".equals(value.toString().trim())) continue;
+            return String.valueOf(transactionId).equals(value.toString().trim()) ? identity : null;
         }
-        return false;
+        if (localId != null) return identity;
+        Method fallback = findMethod(tx.getClass(), "getTransactionId");
+        if (fallback == null) return null;
+        String live = String.valueOf(fallback.invoke(tx)).trim();
+        return String.valueOf(transactionId).equals(live) ? identity : null;
     }
 
     private void abortSession(int connector, int transactionId, String localId) throws Exception {
@@ -700,10 +705,12 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
         String satelliteUniqueId = String.valueOf(satInfo.getClass().getMethod("getStationId").invoke(satInfo));
         String transactionUniqueId = "";
         Object tx = target.getClass().getMethod("getActiveTransaction").invoke(target);
-        if (transactionId >= 0 && !matchesTimedStop(tx, transactionId, localId)) {
-            throw new IllegalStateException("Live transaction does not match the expired session");
-        }
-        if (tx != null) {
+        if (transactionId >= 0) {
+            transactionUniqueId = timedStopTarget(tx, transactionId, localId);
+            if (transactionUniqueId == null) {
+                throw new IllegalStateException("Live transaction does not match the expired session");
+            }
+        } else if (tx != null) {
             Object txId = tx.getClass().getMethod("getUniqueId").invoke(tx);
             if (txId != null) transactionUniqueId = String.valueOf(txId);
         }

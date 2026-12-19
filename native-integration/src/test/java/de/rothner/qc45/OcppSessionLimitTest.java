@@ -117,14 +117,24 @@ public final class OcppSessionLimitTest {
 
     @Test public void liveIdentityRequiredBeforeNativeAbort() throws Exception {
         Tx live = new Tx("live", 45);
-        assertTrue(ReflectionQC45.matchesTimedStop(live, 45, "live"));
-        assertTrue(ReflectionQC45.matchesTimedStop(live, 45, null));
-        assertFalse(ReflectionQC45.matchesTimedStop(live, 45, "earlier"));
-        assertFalse(ReflectionQC45.matchesTimedStop(live, 44, null));
-        assertFalse(ReflectionQC45.matchesTimedStop(new Tx("44", 45), 44, null));
-        assertFalse(ReflectionQC45.matchesTimedStop(new Tx("0", 45), 45, null));
-        assertFalse(ReflectionQC45.matchesTimedStop(null, 45, "live"));
-        assertFalse(ReflectionQC45.matchesTimedStop(live, -1, "live"));
+        assertEquals("live", ReflectionQC45.timedStopTarget(live, 45, "live"));
+        assertEquals("live", ReflectionQC45.timedStopTarget(live, 45, null));
+        assertNull(ReflectionQC45.timedStopTarget(live, 45, "earlier"));
+        assertNull(ReflectionQC45.timedStopTarget(live, 44, "live"));
+        assertNull(ReflectionQC45.timedStopTarget(live, 44, null));
+        assertNull(ReflectionQC45.timedStopTarget(new Tx("44", 45), 44, null));
+        assertNull(ReflectionQC45.timedStopTarget(new Tx("0", 45), 45, null));
+        assertNull(ReflectionQC45.timedStopTarget(null, 45, "live"));
+        assertNull(ReflectionQC45.timedStopTarget(live, -1, "live"));
+    }
+
+    @Test public void localIdentityIsSufficientWhenFirmwareHasNoBackendGetter() throws Exception {
+        Object tx = new Object() {
+            public String getUniqueId() { return "known"; }
+        };
+        assertEquals("known", ReflectionQC45.timedStopTarget(tx, 5, "known"));
+        assertNull(ReflectionQC45.timedStopTarget(tx, 5, "old"));
+        assertNull(ReflectionQC45.timedStopTarget(tx, 5, null));
     }
 
     public static final class Tx {

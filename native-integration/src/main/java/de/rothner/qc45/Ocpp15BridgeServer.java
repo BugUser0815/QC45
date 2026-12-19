@@ -222,7 +222,8 @@ public final class Ocpp15BridgeServer {
                     lastNativeStatus.remove(Integer.valueOf(connector));
                 }
             }
-            String ts = elementText(xml, "timestamp"); if (ts.length() == 0) ts = utcNow();
+            String startedAt = elementText(xml, "timestamp");
+            String ts = startedAt.length() == 0 ? utcNow() : startedAt;
             String localId = sessionLimit == null ? null : sessionLimit.identity(connector);
             String json = "{" + n("connectorId", connector) + "," + q("idTag", idTag) + ","
                 + q("timestamp", ts) + "," + n("meterStart", longText(xml, "meterStart", 0))
@@ -241,7 +242,7 @@ public final class Ocpp15BridgeServer {
             String authorization = nestedIdTagField(result, "status", "Invalid");
             if ("Accepted".equalsIgnoreCase(authorization) && tx >= 0) {
                 upstream.rememberTransaction(tx, connector);
-                if (sessionLimit != null) sessionLimit.started(connector, tx, ts, received, localId);
+                if (sessionLimit != null) sessionLimit.started(connector, tx, startedAt, received, localId);
                 synchronized (statusLock(connector)) {
                     synchronized (activeTransactions) {
                         activeTransactions.put(Integer.valueOf(tx), Integer.valueOf(connector));
