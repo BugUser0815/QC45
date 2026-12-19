@@ -119,7 +119,7 @@ public final class LoadManager extends Thread {
 
     public void run() {
         System.out.println("[QC45] LoadManager started direct-KSEM DC control daytime="
-            + one(daytimeTargetA) + "A Mo-Sa 06:30-18:00 "
+            + one(daytimeTargetA) + "A Mo-Fr 06:30-18:00 "
             + OPERATING_TIME_ZONE + " offHours=" + one(Math.min(configuredTargetA, commandCeilingA))
             + "A hardMax=" + maxDcKw + "kW interval=" + intervalMs
             + "ms prearm=" + minDcKw + "kW DC rampUp="
@@ -312,8 +312,8 @@ public final class LoadManager extends Thread {
         local.setTimeInMillis(epochMillis);
         int day = local.get(Calendar.DAY_OF_WEEK);
         int minuteOfDay = local.get(Calendar.HOUR_OF_DAY) * 60 + local.get(Calendar.MINUTE);
-        boolean mondayToSaturday = day >= Calendar.MONDAY && day <= Calendar.SATURDAY;
-        return mondayToSaturday
+        boolean weekday = day >= Calendar.MONDAY && day <= Calendar.FRIDAY;
+        return weekday
             && minuteOfDay >= DAYTIME_OPEN_MINUTE
             && minuteOfDay < DAYTIME_CLOSE_MINUTE;
     }

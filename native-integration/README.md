@@ -216,7 +216,7 @@ erreicht haben. Das gilt auch nach einer Reduzierung. Nahe dem Zielstrom werden
 die Schritte zusätzlich anhand des verfügbaren Stromabstands verkleinert.
 
 Der wirksame Stromsollwert ist das Minimum aus dem Zeitprofil,
-`loadmanager.targetA` und der Freigabegrenze. Tagsüber (Mo–Sa 06:30–18:00 Uhr
+`loadmanager.targetA` und der Freigabegrenze. Tagsüber (Mo–Fr 06:30–18:00 Uhr
 Europe/Berlin) gilt `loadmanager.daytimeTargetA`, standardmäßig 25 A. Die
 Freigabegrenze ist das Minimum aus `sls.nominalA`, `loadmanager.gridLimitA`
 und bei aktivem Failback dessen Reduktionsschwelle. 34 A Ziel und 1,5 A

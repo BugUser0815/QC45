@@ -9,7 +9,7 @@ Type2 wird durch den normalen LoadManager nicht dynamisch begrenzt.
 
 Der aktive Sollwert ist das Minimum aus:
 
-- dem Zeitprofil: `loadmanager.daytimeTargetA` (Standard 25 A) Mo–Sa
+- dem Zeitprofil: `loadmanager.daytimeTargetA` (Standard 25 A) Mo–Fr
   06:30–18:00 Uhr Europe/Berlin, sonst die konfigurierte Freigabegrenze;
 - `loadmanager.targetA`;
 - `commandCeilingA`.
@@ -24,7 +24,7 @@ vom Ziel abgezogen. Beispiel mit der vorhandenen E35-Konfiguration:
 | Konfiguriertes Ziel | 34,0 A |
 | Freigabegrenze | 35,0 A |
 | Hysterese | 1,5 A |
-| Wirksames Abendziel | **34,0 A** |
+| Wirksames Ziel abends und am Wochenende | **34,0 A** |
 | Haltebereich einer erreichten Vorgabe | **32,5–35,5 A** |
 | DC Minimum / hartes Maximum | **5 / 35 kW** |
 

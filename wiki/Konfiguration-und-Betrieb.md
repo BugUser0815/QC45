@@ -123,8 +123,9 @@ für diese direkte DC-Regelung ohne Wirkung.
 
 Der Zielstrom ist das Minimum aus `targetA`, Freigabegrenze und Tagesprofil.
 Die Freigabegrenze ist das Minimum aus SLS-Nennstrom, `gridLimitA` und bei
-aktivem Failback dessen `reduceA`. `daytimeTargetA` gilt Mo–Sa 06:30–18:00 Uhr
-Europe/Berlin; außerhalb dieser Zeit gilt keine feste 35-A-Grenze.
+aktivem Failback dessen `reduceA`. `daytimeTargetA` gilt Mo–Fr von 06:30 bis 18:00 Uhr
+(Europe/Berlin). Am Samstag und Sonntag gilt ganztägig der gleiche Zielstrom
+wie nachts. Außerhalb des Tagesprofils gilt keine feste 35-A-Grenze.
 `hysteresisA` bildet einen Haltebereich bis höchstens 5 % des aktiven Sollwerts.
 Er wird nicht zusätzlich vom Sollwert abgezogen und schafft keine Reserve
 für neue Erhöhungen. Ausstehende DC-Leistung wird weiterhin reserviert;
