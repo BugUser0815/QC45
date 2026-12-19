@@ -15,6 +15,40 @@ import static org.junit.Assert.*;
 
 /** Replays native SOAP ordering from the Sprinter session on 13 November. */
 public final class Ocpp15StopStatusTest {
+    @org.junit.Rule public org.junit.rules.TemporaryFolder temp = new org.junit.rules.TemporaryFolder();
+
+    @Test public void fourHourLimitWaitsForNativeStopAndForwardsTheActualMeter() throws Exception {
+        Fixture f = new Fixture();
+        OcppSessionLimit limit = new OcppSessionLimit(f.station,
+            new java.io.File(temp.getRoot(), "sessions"));
+        f.bridge.setSessionLimit(limit);
+        f.dispatch("startTransaction", "<startTransactionRequest><connectorId>3</connectorId>"
+            + "<timestamp>2025-01-01T00:00:00Z</timestamp><idTag>guest</idTag>"
+            + "<meterStart>123</meterStart></startTransactionRequest>");
+        limit.check(1735703999999L);
+        assertNull(f.station.request);
+        limit.check(1735704000000L);
+        assertEquals("3:77:local-3", f.station.request);
+        assertNull(f.backend.stopPayload);
+        f.stop(77);
+        assertTrue(f.backend.stopPayload.contains("\"meterStop\":14360"));
+        assertTrue(f.backend.stopPayload.contains("\"transactionId\":77"));
+        f.station.request = null;
+        limit.check(1735704060000L);
+        assertNull(f.station.request);
+    }
+
+    @Test public void rejectedCardDoesNotArmDeadline() throws Exception {
+        Fixture f = new Fixture();
+        OcppSessionLimit limit = new OcppSessionLimit(f.station,
+            new java.io.File(temp.getRoot(), "sessions"));
+        f.bridge.setSessionLimit(limit);
+        f.backend.reject = true;
+        f.start(2);
+        limit.check(System.currentTimeMillis() + 18000000L);
+        assertNull(f.station.request);
+    }
+
     @Test public void availableBeforeStopIsRestoredAfterBackendAcknowledgesStop() throws Exception {
         for (int connector = 1; connector <= 3; connector++) {
             Fixture f = new Fixture();
@@ -157,7 +191,10 @@ public final class Ocpp15StopStatusTest {
         }
     }
 
-    private static final class FakeStation implements Ocpp15BridgeServer.Station, ChargingLimitIo {
+    private static final class FakeStation implements Ocpp15BridgeServer.Station, ChargingLimitIo, OcppSessionLimit.Station {
+        String request;
+        public String sessionIdentity(int c) { return "local-" + c; }
+        public void stopExpiredSession(int c, int tx, String id) { request = c + ":" + tx + ":" + id; }
         volatile boolean active;
         volatile int power;
         public int powerKw(int connector) { return power; }
@@ -173,8 +210,13 @@ public final class Ocpp15StopStatusTest {
         final CountDownLatch releaseStop = new CountDownLatch(1);
         volatile boolean blockStop;
         int nextTx = 77;
+        boolean reject;
+        String stopPayload;
 
         public String call(String action, String payload, int timeoutMs) throws Exception {
+            if ("StartTransaction".equals(action) && reject)
+                return "{\"transactionId\":77,\"idTagInfo\":{\"status\":\"Blocked\"}}";
+            if ("StopTransaction".equals(action)) stopPayload = payload;
             if ("StartTransaction".equals(action))
                 return "{\"transactionId\":" + nextTx++ + ",\"idTagInfo\":{\"status\":\"Accepted\"}}";
             if ("StopTransaction".equals(action) && blockStop) {

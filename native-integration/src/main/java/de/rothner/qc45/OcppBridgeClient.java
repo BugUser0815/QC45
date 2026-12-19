@@ -64,6 +64,8 @@ public final class OcppBridgeClient extends Thread implements Ocpp15BridgeServer
         setDaemon(true);
     }
 
+    File transactionMapFile() { return transactionMapFile; }
+
     public void shutdown() {
         running = false;
         interrupt();
