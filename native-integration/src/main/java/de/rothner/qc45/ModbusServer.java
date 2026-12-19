@@ -714,7 +714,7 @@ public final class ModbusServer extends Thread {
 
                 liveDcPowerKw = clamp(dcPower, 0, 65535);
                 liveAcPowerKw = clamp(session[3] ? livePowerKw(3) : 0, 0, 65535);
-                dcIdentifier = safeDcIdentifier(activeDc);
+                dcIdentifier = activeDc == 0 ? "" : safeDcIdentifier(activeDc);
                 acIdentifier = safeIdentifier(3);
                 socPct = clamp(dcSoc, 0, 100);
                 chargingSeconds = Math.max(0L, dcSeconds);
@@ -769,14 +769,12 @@ public final class ModbusServer extends Thread {
             }
         }
 
-        private String safeDcIdentifier(int active) {
-            if (active == 1 || active == 2) {
-                String value = safeIdentifier(active);
-                if (value.length() > 0) return value;
+        private String safeDcIdentifier(int connector) {
+            try {
+                return station.sessionIdTag(connector);
+            } catch (Exception e) {
+                return "";
             }
-            String c1 = safeIdentifier(1);
-            if (c1.length() > 0) return c1;
-            return safeIdentifier(2);
         }
 
         private boolean safeRemoteStarted() {
