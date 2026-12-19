@@ -42,7 +42,7 @@ Nur Register **110 und 111** sind beschreibbar. Alle anderen Schreibversuche lie
 | **111** | **R/W** | **dauerhafte evcc-AC-Obergrenze** | **kW** |
 | 120 | R | Live-DC-Leistung für Lademonitor | kW |
 | 121 | R | logisches DC-Soll für Lademonitor (`0` bei physischem 5-kW-Notladen) | kW |
-| 122 | R | Batterie-SoC aus `SatelliteInfo` | % |
+| 122 | R | DC-Fahrzeug-SoC wie in Register 134 | % |
 | 123 | R | Ladezeit | s |
 | 124–125 | R | Sessionenergie U32 high/low | Wh |
 | 126 | R | AC/DC-UI-Schema-Version (`1`) | – |
@@ -88,7 +88,9 @@ Register 127 verwendet folgende Bits:
 
 ## evcc-Telemetrie
 
-Die Kennung in 146–179 kommt direkt aus dem von EVCSD gehaltenen `idTag` und kann damit in evcc über `api.Identifier` als RFID-Kennung dargestellt werden. Für den logischen DC-Lader wird bevorzugt der aktive CHAdeMO-/CCS-Connector verwendet; ohne aktiven DC-Connector wird eine noch vorhandene Kennung von Connector 1 oder 2 geliefert.
+Die Register 146–162 liefern die Kennung der aktiven DC-Transaktion über `getClientId()`. Führende Nullen bleiben erhalten. Ohne aktive DC-Sitzung ist die Kennung leer. Verfügt die Firmware über keine Methode `getActiveTransaction()`, verwendet die Bridge das `idTag` desselben Anschlusses. Die Register 163–179 liefern weiterhin das separate Typ-2-`idTag`.
+
+Der evcc-Treiber liest die Register 126–134 zusammen. Für Schema 1 prüft er das DC-Sitzungsbit in Register 127 und die Anschlussnummer in Register 128. Den Ladestand aus Register 134 wertet er nur bei aktiver DC-Sitzung und einem Wert von 1 bis 100 % aus. Die Bridge verwendet 0 auch für einen fehlenden Messwert.
 
 Die Stromwerte 180–185 sind **keine zusätzlichen Messwerte eines internen Phasenzählers**. Da die vorhandene EVCSD-Schnittstelle auf allen bekannten Softwareständen keine verlässlich nachgewiesenen L1/L2/L3-Ströme bereitstellt, werden sie aus der jeweiligen Live-Leistung als symmetrisches dreiphasiges 400-V-Äquivalent berechnet (`I = P / (sqrt(3) × 400 V)`). Sie dienen ausschließlich der evcc-Anzeige und werden weder für GridFailback noch für das Loadmanagement verwendet.
 

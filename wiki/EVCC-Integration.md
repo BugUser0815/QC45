@@ -1,6 +1,6 @@
 # EVCC Integration
 
-Für die QC45 existiert im Fork `BugUser0815/evcc`, Branch **`QC45`**, ein eigener Treiber `efacec-qc45`.
+Der Treiber `efacec-qc45` liegt im Fork `BugUser0815/evcc` auf dem Standardbranch `master`.
 
 ## Architektur
 
@@ -29,7 +29,7 @@ Der Treiber bildet die QC45 auf EVCC-Status A/B/C ab:
 - **B:** Transaktion vorhanden, Leistung 0
 - **C:** Transaktion vorhanden und Leistung > 0
 
-Bei DC wird Register 4 genutzt, um Connector 1 oder 2 zu erkennen. Der letzte aktive DC-Connector wird gespeichert, damit nach Ende einer Session der passende Energiezähler noch zugeordnet werden kann.
+Register 4 zeigt den aktiven DC-Anschluss an. Der Wert 1 steht für CHAdeMO und 2 für CCS.
 
 ## `MaxCurrent()` → kW
 
@@ -52,6 +52,16 @@ physische AC-Leistung regelt evcc im operator-fixed-Modus nicht.
 > [!NOTE]
 > Diese Umrechnung ist die **EVCC-Schnittstellenanpassung** von Ampere auf das QC45-Leistungsbudget. Sie hat nichts mit dem verworfenen Versuch zu tun, Ampere in EFACEC-CCS-V3-Byte 2 zu schreiben.
 
+## Ladestand und Fahrzeugkennung
+
+Im Modus `dc` stellt der Treiber den Fahrzeugladestand über `api.Battery` bereit. Er liest die Register 126 bis 134 in einem einzigen Modbus-Aufruf. So gehören Sitzungsstatus, Anschluss und Prozentwert zur selben Abfrage.
+
+- Für CCS und CHAdeMO muss eine DC-Sitzung aktiv sein. Die Ladeleistung darf dabei noch 0 kW betragen.
+- Die Bridge liefert auch bei fehlendem Messwert 0. Der Treiber meldet in diesem Fall `api.ErrNotAvailable`, damit evcc bei Bedarf eine andere Quelle abfragen kann. Werte über 100 % und fehlerhafte Antworten werden verworfen.
+- Der Modus `type2` bietet keinen Ladestand an. Der AC-Ladepunkt übernimmt auch bei gleichzeitiger DC-Ladung keinen Wert vom DC-Fahrzeug.
+
+Über `api.Identifier` liest evcc die RFID- oder AutoCharge-Kennung. Nach Ende der DC-Sitzung gibt die Bridge eine leere DC-Kennung zurück. Die Typ-2-Kennung wird getrennt gelesen.
+
 ## Energie
 
 Die QC45 stellt pro Connector U32-Wh-Zähler bereit:
@@ -64,8 +74,8 @@ Der EVCC-Treiber wandelt Wh nach kWh um und implementiert damit `api.MeterEnergy
 
 ## Dateien
 
-- Treiber: `https://github.com/BugUser0815/evcc/blob/QC45/charger/efacec-qc45.go`
-- Template: `https://github.com/BugUser0815/evcc/blob/QC45/templates/definition/charger/efacec-qc45.yaml`
+- [Treiber](https://github.com/BugUser0815/evcc/blob/master/charger/efacec-qc45.go)
+- [Gerätevorlage](https://github.com/BugUser0815/evcc/blob/master/templates/definition/charger/efacec-qc45.yaml)
 
 Siehe auch: [Modbus TCP](Modbus-TCP), [LoadManager](LoadManager).
 
