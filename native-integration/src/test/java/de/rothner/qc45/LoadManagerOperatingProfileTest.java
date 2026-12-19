@@ -39,10 +39,19 @@ public final class LoadManagerOperatingProfileTest {
     }
 
     @Test
-    public void saturdayUsesDaytimeBuffer() {
-        long saturday = localTime(2026, Calendar.SEPTEMBER, 12, 12, 0);
-        assertTrue(LoadManager.isDaytimeBuffer(saturday));
-        assertEquals(25.0d, LoadManager.phaseTargetA(saturday, 34.0d, 36.0d, 0.8d), 0.000001d);
+    public void fridayStillUsesDaytimeBufferUntil1800() {
+        assertTrue(LoadManager.isDaytimeBuffer(localTime(2026, Calendar.DECEMBER, 18, 17, 59)));
+        assertFalse(LoadManager.isDaytimeBuffer(localTime(2026, Calendar.DECEMBER, 18, 18, 0)));
+    }
+
+    @Test
+    public void saturdayUsesOffHoursTargetAllDay() {
+        long midnight = localTime(2026, Calendar.DECEMBER, 19, 0, 0);
+        for (int minute = 0; minute < 24 * 60; minute++) {
+            long saturday = midnight + minute * 60000L;
+            assertFalse(LoadManager.isDaytimeBuffer(saturday));
+            assertEquals(34.0d, LoadManager.phaseTargetA(saturday, 34.0d, 35.0d, 1.5d), 0.000001d);
+        }
     }
 
     @Test

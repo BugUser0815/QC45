@@ -124,7 +124,7 @@ sls.mildThermalTimeConstantMs=600000
 loadmanager.enabled=true
 loadmanager.targetA=34.0
 loadmanager.gridLimitA=35.0
-# Mo-Sa 06:30-18:00 Europe/Berlin; otherwise targetA/gridLimitA apply.
+# Mo-Fr 06:30-18:00 Europe/Berlin. Both weekend days use the off-hours target.
 loadmanager.daytimeTargetA=25.0
 # Hold band, bounded to 5% of the active target; not subtracted from targetA.
 loadmanager.hysteresisA=1.5
