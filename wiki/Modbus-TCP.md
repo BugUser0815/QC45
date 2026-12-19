@@ -88,7 +88,7 @@ Register 127 verwendet folgende Bits:
 
 ## evcc-Telemetrie
 
-Die Register 146–162 liefern die Kennung der aktiven DC-Transaktion über `getClientId()`. Führende Nullen bleiben erhalten. Ohne aktive DC-Sitzung ist die Kennung leer. Verfügt die Firmware über keine Methode `getActiveTransaction()`, verwendet die Bridge das `idTag` desselben Anschlusses. Die Register 163–179 liefern weiterhin das separate Typ-2-`idTag`.
+Die Register 146–162 liefern die Kennung der aktiven DC-Transaktion. Die Register 163–179 liefern unabhängig davon die Kennung der aktiven Typ-2-Transaktion (Anschluss 3), auch bei 0 kW. Die Bridge liest jeweils `getClientId()` aus der aktiven Transaktion. Führende Nullen bleiben erhalten. Fehlt die Kennung oder endet die Sitzung, werden Länge und Daten des jeweiligen Blocks auf null gesetzt. Nur bei Firmware ohne `getActiveTransaction()` greift die Bridge auf das `idTag` desselben Anschlusses zurück.
 
 Der evcc-Treiber liest die Register 126–134 zusammen. Für Schema 1 prüft er das DC-Sitzungsbit in Register 127 und die Anschlussnummer in Register 128. Den Ladestand aus Register 134 wertet er nur bei aktiver DC-Sitzung und einem Wert von 1 bis 100 % aus. Die Bridge verwendet 0 auch für einen fehlenden Messwert.
 

@@ -182,7 +182,7 @@ public final class ModbusServer extends Thread {
         throw new ModbusException(1);
     }
 
-    private byte[] read(int fc, byte[] pdu) throws Exception {
+    byte[] read(int fc, byte[] pdu) throws Exception {
         if (pdu.length != 5) throw new ModbusException(3);
         int address = u16(pdu, 1);
         int count = u16(pdu, 3);
@@ -714,8 +714,8 @@ public final class ModbusServer extends Thread {
 
                 liveDcPowerKw = clamp(dcPower, 0, 65535);
                 liveAcPowerKw = clamp(session[3] ? livePowerKw(3) : 0, 0, 65535);
-                dcIdentifier = activeDc == 0 ? "" : safeDcIdentifier(activeDc);
-                acIdentifier = safeIdentifier(3);
+                dcIdentifier = activeDc == 0 ? "" : safeSessionIdentifier(activeDc);
+                acIdentifier = session[3] ? safeSessionIdentifier(3) : "";
                 socPct = clamp(dcSoc, 0, 100);
                 chargingSeconds = Math.max(0L, dcSeconds);
                 sessionEnergyWh = Math.max(0L, dcEnergy);
@@ -760,16 +760,7 @@ public final class ModbusServer extends Thread {
             catch (Throwable e) { return 0L; }
         }
 
-        private String safeIdentifier(int connector) {
-            try {
-                String value = station.idTag(connector);
-                return value == null ? "" : value.trim();
-            } catch (Throwable e) {
-                return "";
-            }
-        }
-
-        private String safeDcIdentifier(int connector) {
+        private String safeSessionIdentifier(int connector) {
             try {
                 return station.sessionIdTag(connector);
             } catch (Exception e) {

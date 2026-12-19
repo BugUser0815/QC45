@@ -4,11 +4,72 @@ import java.net.InetAddress;
 
 import org.junit.Test;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 public final class ModbusServerTest {
+    public static final class TestCentral {
+        static final Satellite ac = new Satellite(3);
+        static final Satellite ccs = new Satellite(2);
+        public static TestCentral getCurrentModule() { return new TestCentral(); }
+        public Object[] getSatellites() { return new Object[] { ac, new Satellite(1), ccs }; }
+    }
+
+    public static final class Satellite {
+        final int connector;
+        Transaction transaction;
+        Satellite(int connector) { this.connector = connector; }
+        public int getSatelliteId() { return connector; }
+        public int getCurrentPower() { return 0; }
+        public int getMaxPower() { return 35; }
+        public Transaction getActiveTransaction() { return transaction; }
+        public String getUser() { return "old-card"; }
+    }
+
+    public static final class Transaction {
+        final String card;
+        Transaction(String card) { this.card = card; }
+        public String getClientId() { return card; }
+        public String getUniqueId() { return "1234"; }
+    }
+
+    private static void assertIdentifier(ModbusServer server, int address, String value) throws Exception {
+        byte[] response = server.read(3, new byte[] { 3, 0, (byte)address, 0, 17 });
+        byte[] expected = new byte[36];
+        expected[0] = 3;
+        expected[1] = 34;
+        expected[3] = (byte)value.length();
+        System.arraycopy(value.getBytes("US-ASCII"), 0, expected, 4, value.length());
+        assertArrayEquals(expected, response);
+    }
+
+    @Test
+    public void type2IdentifierFollowsOnlyTheActiveAcTransactionEvenAtZeroPower() throws Exception {
+        ReflectionQC45 station = new ReflectionQC45(TestCentral.class, Object.class);
+        ChargingLimitCoordinator limits = new ChargingLimitCoordinator(station, 5, 50, 5, 43);
+        ModbusServer server = new ModbusServer(station, limits, "127.0.0.1", 1502, "", 1);
+        TestCentral.ccs.transaction = new Transaction("DC1234");
+        TestCentral.ac.transaction = new Transaction("  0004ABC  ");
+        try {
+            assertIdentifier(server, 163, "0004ABC");
+            assertIdentifier(server, 146, "DC1234");
+            TestCentral.ac.transaction = null;
+            assertIdentifier(server, 163, "");
+            assertIdentifier(server, 146, "DC1234");
+            TestCentral.ac.transaction = new Transaction(null);
+            assertIdentifier(server, 163, "");
+            TestCentral.ccs.transaction = null;
+            TestCentral.ac.transaction = new Transaction("04FE782A");
+            assertIdentifier(server, 163, "04FE782A");
+            assertIdentifier(server, 146, "");
+        } finally {
+            TestCentral.ac.transaction = null;
+            TestCentral.ccs.transaction = null;
+        }
+    }
+
     @Test
     public void exactAndCidrRulesMatchOnlyTheirNetwork() throws Exception {
         ModbusServer.ClientRule exact = ModbusServer.ClientRule.parse("10.0.0.179");
