@@ -21,8 +21,13 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
     private final Set<Integer> remoteSessionObserved = new HashSet<Integer>();
 
     public ReflectionQC45() throws Exception {
-        centralClass = Class.forName("pt.efacec.es.mobie.agent.statemachines.CentralModule");
-        configurationClass = Class.forName("pt.efacec.es.mobie.agent.Configuration");
+        this(Class.forName("pt.efacec.es.mobie.agent.statemachines.CentralModule"),
+             Class.forName("pt.efacec.es.mobie.agent.Configuration"));
+    }
+
+    ReflectionQC45(Class<?> centralClass, Class<?> configurationClass) {
+        this.centralClass = centralClass;
+        this.configurationClass = configurationClass;
     }
 
     private Object central() throws Exception {
