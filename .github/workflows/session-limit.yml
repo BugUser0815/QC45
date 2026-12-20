@@ -1,0 +1,31 @@
+name: QC45 session limit
+
+on:
+  push:
+    branches: [codex/session-limit-4h]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: native-integration
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Run native integration tests
+        run: mvn -B --no-transfer-progress clean package
+      - name: Verify Java 7 bytecode
+        run: |
+          javap -verbose -classpath target/qc45-integration-0.1.0.jar \
+            de.rothner.qc45.OcppSessionLimit | grep -F 'major version: 51'

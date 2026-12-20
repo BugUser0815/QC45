@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Reflection adapter around the live EVCSD objects. */
-public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIdentityIo, OcppBridgeClient.Station, Ocpp15BridgeServer.Station {
+public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIdentityIo, OcppBridgeClient.Station, Ocpp15BridgeServer.Station, OcppSessionLimit.Station {
     private static final long REMOTE_START_PENDING_GRACE_MS = 60000L;
 
     private final Class<?> centralClass;
@@ -671,6 +671,36 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
     }
 
     public void remoteStop(int connector) throws Exception {
+        abortSession(connector, -1, null);
+    }
+
+    public void stopExpiredSession(int connector, int transactionId, String localId) throws Exception {
+        if (transactionId < 0) throw new IllegalArgumentException("Invalid timed stop transaction");
+        abortSession(connector, transactionId, localId);
+    }
+
+    // Only the native session observed at start or a matching live OCPP ID
+    // can authorize an automatic stop. A connector mapping alone can be stale.
+    static String timedStopTarget(Object tx, int transactionId, String localId) throws Exception {
+        String identity = transactionIdentity(tx);
+        if (identity == null || transactionId < 0) return null;
+        if (localId != null && !localId.equals(identity)) return null;
+        String[] names = {"getCentralSystemTransactionId", "getNmsTransactionId"};
+        for (String name : names) {
+            Method method = findMethod(tx.getClass(), name);
+            if (method == null) continue;
+            Object value = method.invoke(tx);
+            if (value == null || "-1".equals(value.toString().trim())) continue;
+            return String.valueOf(transactionId).equals(value.toString().trim()) ? identity : null;
+        }
+        if (localId != null) return identity;
+        Method fallback = findMethod(tx.getClass(), "getTransactionId");
+        if (fallback == null) return null;
+        String live = String.valueOf(fallback.invoke(tx)).trim();
+        return String.valueOf(transactionId).equals(live) ? identity : null;
+    }
+
+    private void abortSession(int connector, int transactionId, String localId) throws Exception {
         if (connector < 1 || connector > 3) throw new IllegalArgumentException("connector must be 1..3");
         Object cm = central();
         Object target = satellite(connector);
@@ -680,7 +710,12 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
         String satelliteUniqueId = String.valueOf(satInfo.getClass().getMethod("getStationId").invoke(satInfo));
         String transactionUniqueId = "";
         Object tx = target.getClass().getMethod("getActiveTransaction").invoke(target);
-        if (tx != null) {
+        if (transactionId >= 0) {
+            transactionUniqueId = timedStopTarget(tx, transactionId, localId);
+            if (transactionUniqueId == null) {
+                throw new IllegalStateException("Live transaction does not match the expired session");
+            }
+        } else if (tx != null) {
             Object txId = tx.getClass().getMethod("getUniqueId").invoke(tx);
             if (txId != null) transactionUniqueId = String.valueOf(txId);
         }

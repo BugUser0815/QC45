@@ -65,6 +65,7 @@ public final class Ocpp15BridgeServer {
     private final Object[] statusLocks = { new Object(), new Object(), new Object(), new Object() };
     private final Set<Integer> endingConnectors = new HashSet<Integer>();
     private volatile FleetAutoCharge autoCharge;
+    private OcppSessionLimit sessionLimit;
     private HttpServer server;
     private ExecutorService executor;
 
@@ -74,6 +75,7 @@ public final class Ocpp15BridgeServer {
                               ChargingLimitCoordinator limits) {
         this(bindAddress, port, path, heartbeatInterval, timeoutMs,
             (Upstream) upstream, (Station) station, limits);
+        sessionLimit = OcppSessionLimit.configured(station, upstream.transactionMapFile());
     }
 
     Ocpp15BridgeServer(String bindAddress, int port, String path, int heartbeatInterval,
@@ -96,6 +98,7 @@ public final class Ocpp15BridgeServer {
     }
 
     void setAutoCharge(FleetAutoCharge policy) { autoCharge = policy; }
+    void setSessionLimit(OcppSessionLimit limit) { sessionLimit = limit; }
 
     public synchronized void start() throws Exception {
         if (server != null) return;
@@ -113,6 +116,7 @@ public final class Ocpp15BridgeServer {
             s.start();
             executor = workers;
             server = s;
+            if (sessionLimit != null) sessionLimit.start();
         } catch (Exception e) {
             if (s != null) try { s.stop(0); } catch (Throwable ignored) {}
             if (workers != null) workers.shutdownNow();
@@ -122,6 +126,7 @@ public final class Ocpp15BridgeServer {
     }
 
     public synchronized void shutdown() {
+        if (sessionLimit != null) sessionLimit.shutdown();
         HttpServer s = server;
         server = null;
         if (s != null) s.stop(0);
@@ -208,6 +213,7 @@ public final class Ocpp15BridgeServer {
             }
         }
         if ("startTransaction".equals(op)) {
+            long received = System.currentTimeMillis();
             int connector = intText(xml, "connectorId", 1);
             String idTag = elementText(xml, "idTag").trim();
             if (idTag.length() == 0) throw new IllegalArgumentException("StartTransaction missing idTag");
@@ -216,7 +222,9 @@ public final class Ocpp15BridgeServer {
                     lastNativeStatus.remove(Integer.valueOf(connector));
                 }
             }
-            String ts = elementText(xml, "timestamp"); if (ts.length() == 0) ts = utcNow();
+            String startedAt = elementText(xml, "timestamp");
+            String ts = startedAt.length() == 0 ? utcNow() : startedAt;
+            String localId = sessionLimit == null ? null : sessionLimit.identity(connector);
             String json = "{" + n("connectorId", connector) + "," + q("idTag", idTag) + ","
                 + q("timestamp", ts) + "," + n("meterStart", longText(xml, "meterStart", 0))
                 + optionalNumber(xml, "reservationId") + "}";
@@ -234,6 +242,7 @@ public final class Ocpp15BridgeServer {
             String authorization = nestedIdTagField(result, "status", "Invalid");
             if ("Accepted".equalsIgnoreCase(authorization) && tx >= 0) {
                 upstream.rememberTransaction(tx, connector);
+                if (sessionLimit != null) sessionLimit.started(connector, tx, startedAt, received, localId);
                 synchronized (statusLock(connector)) {
                     synchronized (activeTransactions) {
                         activeTransactions.put(Integer.valueOf(tx), Integer.valueOf(connector));
@@ -257,6 +266,7 @@ public final class Ocpp15BridgeServer {
         }
         if ("stopTransaction".equals(op)) {
             int tx = intText(xml, "transactionId", 0);
+            if (sessionLimit != null) sessionLimit.ended(intText(xml, "transactionId", -1));
             // EVCSD can post the following Available status on another bridge
             // worker while the upstream StopTransaction call is still waiting.
             // Clear the local mapping first so that concurrent status cannot be
