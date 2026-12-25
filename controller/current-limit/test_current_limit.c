@@ -49,6 +49,32 @@ static void request(u8 *r,unsigned current,unsigned voltage) {
     physical(r+24,current,3,0);physical(r+128,voltage,5,0);
 }
 
+/* Separate the advertised ceiling from the EV request and the command sent
+ * to CAN. The same 8 A output is possible for different reasons. */
+static void check_low_power_start(void) {
+    u8 r[REQUEST_SIZE],response[120];
+    setup(5000,0);
+    w16(object+0x32,5000);object[0x5e]=3;
+    request(r,40,400);
+    assert(current_cap(object,r)==8); /* 500 V rated before precharge */
+    for (unsigned v10=3610;v10<=3620;v10+=10) {
+        w16(object+0x44,v10);
+        for (unsigned kw=5;kw<=6;kw++) {
+            w16(object+0x32,kw*1000);
+            unsigned ceiling=kw==5 ? 12 : 16;
+            for (unsigned wanted=0;wanted<=40;wanted+=8) {
+                request(r,wanted,400);
+                assert(_ZN24SeccResponseConfigurator13currentDemandEP17MessageHeaderTypeP20CurrentDemandReqTypeP20CurrentDemandResType(
+                    config,NULL,r,response)==0);
+                assert(request_value(response+0x54,3,1000000)==ceiling*1000);
+                assert(request_value(sent+24,3,1000000)==(wanted<ceiling ? wanted : ceiling)*1000);
+                assert(request_value(r+24,3,1000000)==wanted*1000);
+                assert(request_value(response+0x64,7,50000000)==kw*1000000);
+            }
+        }
+    }
+}
+
 int main(void) {
     u8 r[REQUEST_SIZE],before[REQUEST_SIZE],state[sizeof(object)],response[120];
     setup(5000,3731);
@@ -82,6 +108,7 @@ int main(void) {
     request(r,40,390);physical(r+128,390,7,0);original_demand(config,NULL,r,response);
     assert(request_value(sent+24,3,1000000)==0);
 
+    check_low_power_start();
     setup(5000,0);assert(current_cap(object,NULL)==8);
     setup(6000,3731);request(r,40,390);assert(current_cap(object,r)==16);
     setup(5000,1);assert(current_cap(object,NULL)==0);

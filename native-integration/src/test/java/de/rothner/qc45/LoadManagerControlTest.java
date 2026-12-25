@@ -2,6 +2,7 @@ package de.rothner.qc45;
 
 import java.io.IOException;
 
+import org.junit.After;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -10,6 +11,233 @@ import static org.junit.Assert.assertTrue;
 
 /** Exercises complete polling cycles through the coordinator and hardware boundary. */
 public final class LoadManagerControlTest {
+    @After public void clearCcsReading() {
+        CcsRawTracerV2.observeValidatedStatus(new byte[14], System.currentTimeMillis());
+    }
+
+    @Test
+    public void lowCcsPlateauGetsOneBoundedStepThenReturnsToFive() throws Exception {
+        Fixture f = ccsFixture();
+        f.ccs(364, 46); // short startup excursion
+        f.ccs(361, 0);
+        f.ccs(361, 4);
+        for (int i = 0; i < 5; i++) {
+            f.ccs(361 + i % 2, 8);
+            assertEquals(5, f.command());
+        }
+        for (int i = 0; i < 5; i++) {
+            f.ccs(362, 8);
+            assertEquals(6, f.command());
+        }
+        for (int i = 0; i < 80; i++) {
+            f.ccs(362, 8);
+            assertEquals(5, f.command());
+        }
+        assertEquals(0, f.station.acWrites);
+    }
+
+    @Test
+    public void twoFreshResponsesReleaseTheNormalRampRespectingEvcc() throws Exception {
+        Fixture f = probing();
+        f.limits.requestDcBudget(9);
+        f.ccs(362, 16);
+        assertEquals(6, f.command());
+        f.ccs(362, 8);
+        f.ccs(362, 16);
+        assertEquals(6, f.command());
+        f.ccs(362, 16);
+        assertEquals(9, f.command());
+        f.limits.requestDcBudget(5);
+        f.ccs(362, 8);
+        f.limits.requestDcBudget(35);
+        assertStaysAtFive(f, 10);
+    }
+
+    @Test
+    public void normalRampThenReductionNeverEnablesAStartupTrial() throws Exception {
+        Fixture f = ccsFixture();
+        f.ccs(362, 12);
+        f.ccs(362, 12);
+        assertEquals(10, f.command());
+        f.limits.requestDcBudget(5);
+        f.ccs(362, 8);
+        f.limits.requestDcBudget(35);
+        assertStaysAtFive(f, 12);
+    }
+
+    @Test
+    public void fullStepNeedsHeadroomOnTheHighestPhaseAndNoProtectionCap() throws Exception {
+        Fixture f = ccsFixture();
+        f.meter.criticalA = 24.1d; // less than 6 kW without crediting low output
+        assertStaysAtFive(f, 8);
+        f.meter.criticalA = 8.9d;
+        f.limits.setStageCaps(5, 43);
+        assertStaysAtFive(f, 8);
+        f.limits.releaseStageCapsAtCurrentTargets();
+        assertStaysAtFive(f, 5);
+        f.ccs(362, 8);
+        assertEquals(6, f.command());
+        f.meter.criticalA = 25.0d;
+        f.ccs(362, 8);
+        assertEquals(5, f.command());
+        f.meter.criticalA = 8.0d;
+        assertStaysAtFive(f, 10);
+    }
+
+    @Test
+    public void noStepWithoutFreshPermitOrValidStationAndTransaction() throws Exception {
+        Fixture f = ccsFixture();
+        f.station.id = null;
+        assertStaysAtFive(f, 8);
+        f.station.id = "new";
+        f.limits.requestDcBudget(5);
+        assertStaysAtFive(f, 9);
+        f.limits.requestDcBudget(35);
+        f.limits.setCcsAvailable(false);
+        assertStaysAtFive(f, 8);
+        f.limits.setCcsAvailable(true);
+        f.limits.expireDcRequestIfStale(System.currentTimeMillis()
+            + ChargingLimitCoordinator.DC_REQUEST_TIMEOUT_MS + 1L);
+        assertStaysAtFive(f, 8);
+    }
+
+    @Test
+    public void interruptedTrialDoesNotRearmUntilTransactionChanges() throws Exception {
+        Fixture f = probing();
+        f.meter.fail = true;
+        f.ccs(362, 8);
+        assertEquals(5, f.command());
+        f.meter.fail = false;
+        assertStaysAtFive(f, 15);
+        f.station.id = "second";
+        assertStaysAtFive(f, 6);
+        f.ccs(362, 8);
+        assertEquals(6, f.command());
+        f.station.id = "third"; // no inactive poll in between
+        f.ccs(362, 16);
+        assertEquals(5, f.command());
+        f.ccs(362, 16);
+        assertEquals(10, f.command());
+    }
+
+    @Test
+    public void timeoutStopAndBlockTakePriorityOverTrial() throws Exception {
+        Fixture f = probing();
+        f.limits.requestDcBudget(0);
+        f.ccs(362, 8);
+        assertEquals(0, f.limits.effectiveDcKw());
+        assertEquals(5, f.command());
+        f = probing();
+        f.limits.expireDcRequestIfStale(System.currentTimeMillis()
+            + ChargingLimitCoordinator.DC_REQUEST_TIMEOUT_MS + 1L);
+        f.ccs(362, 8);
+        assertEquals(5, f.command());
+        f = probing();
+        f.limits.setBlocked(ChargingLimitCoordinator.FAILBACK, true);
+        f.ccs(362, 8);
+        assertEquals(0, f.limits.effectiveDcKw());
+        assertEquals(5, f.command());
+    }
+
+    @Test
+    public void staleFaultedOrInconsistentCcsDataCannotUnlockPower() throws Exception {
+        Fixture f = ccsFixture();
+        f.ccs(362, 8);
+        for (int i = 0; i < 10; i++) {
+            f.manager.runCycle(f.now += 1000L); // same old raw frame
+            assertEquals(5, f.command());
+        }
+        for (int i = 0; i < 10; i++) {
+            f.ccs(362, 8, 2, 1);
+            assertEquals(5, f.command());
+        }
+        for (int i = 0; i < 10; i++) {
+            f.ccs(362, 8, 3, 0);
+            assertEquals(5, f.command());
+        }
+        f = probing();
+        f.manager.runCycle(f.now += 2000L);
+        assertEquals(5, f.command());
+        assertStaysAtFive(f, 8);
+    }
+
+    @Test
+    public void aBriefZeroBetweenMeterPollsRestartsTheWait() throws Exception {
+        Fixture f = ccsFixture();
+        assertStaysAtFive(f, 6);
+        CcsRawTracerV2.observeValidatedStatus(new byte[14], f.now + 500L);
+        assertStaysAtFive(f, 5);
+        f.ccs(362, 8);
+        assertEquals(6, f.command());
+        f.ccs(362, 0);
+        assertEquals(5, f.command());
+        assertStaysAtFive(f, 10);
+    }
+
+    @Test
+    public void independentFrameAndPollClocksDoNotPrematurelyEndTrial() throws Exception {
+        Fixture f = probing();
+        // The intermediate frame is not polled. Both polled readings are fresh.
+        f.ccsReading(362, 8, 0, f.now + 510L);
+        f.now += 530L;
+        f.ccs(362, 8);
+        assertEquals(6, f.command());
+        f.ccs(362, 8);
+        assertEquals(6, f.command());
+        f.ccs(362, 8, 2, 1);
+        assertEquals(5, f.command());
+    }
+
+    @Test
+    public void lowPowerAtBothDcConnectorsCannotEnableATrial() throws Exception {
+        Fixture f = ccsFixture();
+        f.station.active[1] = true;
+        f.station.power[1] = 1;
+        assertStaysAtFive(f, 10);
+        assertEquals(5, f.station.limit[1]);
+    }
+
+    @Test
+    public void neverProbeLateOrAtZeroOrOnChademo() throws Exception {
+        Fixture f = ccsFixture();
+        for (int i = 0; i < 62; i++) {
+            f.ccs(362, 0);
+            assertEquals(5, f.command());
+        }
+        assertStaysAtFive(f, 10);
+        f = ccsFixture();
+        f.station.active[1] = true;
+        f.station.power[1] = 2;
+        f.station.active[2] = false;
+        for (int i = 0; i < 10; i++) {
+            f.ccs(362, 8);
+            assertEquals(5, f.station.limit[1]);
+        }
+    }
+
+    private static Fixture ccsFixture() throws Exception {
+        Fixture f = new Fixture(5);
+        f.station.id = "ccs";
+        f.station.active[2] = true;
+        f.meter.criticalA = 8.9d;
+        return f;
+    }
+
+    private static Fixture probing() throws Exception {
+        Fixture f = ccsFixture();
+        assertStaysAtFive(f, 6);
+        f.ccs(362, 8);
+        assertEquals(6, f.command());
+        return f;
+    }
+
+    private static void assertStaysAtFive(Fixture f, int count) {
+        for (int i = 0; i < count; i++) {
+            f.ccs(362, 8);
+            assertEquals(5, f.command());
+        }
+    }
+
     @Test
     public void slowVehicleCannotAccumulateUnreachedLimits() throws Exception {
         Fixture f = new Fixture(5);
@@ -215,6 +443,29 @@ public final class LoadManagerControlTest {
         final ChargingLimitCoordinator limits = new ChargingLimitCoordinator(
             station, 5, 50, 5, 43, false);
         final LoadManager manager;
+        long now = 1000000L;
+
+        void ccs(int volts, int amps) {
+            ccs(volts, amps, volts * amps / 1000, 0);
+        }
+
+        void ccs(int volts, int amps, int nativeKw, int dtc) {
+            now += 1000L;
+            ccsReading(volts, amps, dtc, now);
+            station.power[2] = nativeKw;
+            manager.runCycle(now);
+        }
+
+        void ccsReading(int volts, int amps, int dtc, long time) {
+            byte[] status = new byte[14];
+            status[0] = 0x63;
+            status[1] = 0x70;
+            status[7] = (byte)dtc;
+            status[9] = (byte)volts;
+            status[10] = (byte)(volts >>> 8);
+            status[11] = (byte)amps;
+            CcsRawTracerV2.observeValidatedStatus(status, time);
+        }
 
         Fixture(int ramp) throws Exception {
             limits.initializeNotladen();
@@ -252,11 +503,13 @@ public final class LoadManagerControlTest {
         }
     }
 
-    private static final class FakeStation implements ChargingSessionIo, ChargingLimitIo {
+    private static final class FakeStation implements ChargingSessionIdentityIo, ChargingLimitIo {
         final int[] limit = { 0, 0, 0, 0 };
         final int[] power = { 0, 0, 0, 0 };
         final boolean[] active = { false, false, false, false };
         boolean failPower;
+        String id;
+        public String sessionIdentity(int connector) { return id; }
         int acWrites;
         public boolean sessionActive(int connector) { return active[connector]; }
         public int powerKw(int connector) throws Exception {

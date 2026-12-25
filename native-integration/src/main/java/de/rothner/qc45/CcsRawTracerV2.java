@@ -17,6 +17,7 @@ public final class CcsRawTracerV2 {
     private static final Object LIVE_LOCK = new Object();
     private static int liveSocPct;
     private static int livePowerW;
+    private static volatile CcsStartupProbe.Reading startupReading;
     private static long liveLastRxMs;
     private static long liveLastChargingMs;
     private static long liveSessionStartMs;
@@ -87,6 +88,7 @@ public final class CcsRawTracerV2 {
         synchronized (LIVE_LOCK) {
             liveSocPct = 0;
             livePowerW = 0;
+            startupReading = null;
             liveLastRxMs = 0L;
             liveLastChargingMs = 0L;
             liveSessionStartMs = 0L;
@@ -293,13 +295,23 @@ public final class CcsRawTracerV2 {
         CcsTraceSession.CURRENT.observeRx(data, offset, length, System.currentTimeMillis());
     }
 
+    static CcsStartupProbe.Reading startupReading() { return startupReading; }
+
     static void observeValidatedStatus(byte[] status, long now) {
         int flags = status[1] & 255;
         int soc = status[2] & 255;
         int voltage = (status[9] & 255) | ((status[10] & 255) << 8);
         int current = status[11] & 255;
         if ((soc > 100 && soc != 255) || voltage > 1000 || current > 250
-                || (voltage < 100 && current > 0)) return;
+                || (voltage < 100 && current > 0)) {
+            startupReading = null;
+            return;
+        }
+        // Only a validated V3 status with CCS connected, requesting and
+        // charging, no fault, and no other connector flags may support a step.
+        startupReading = flags == 0x70 && status[7] == 0 && status[8] == 0
+            ? new CcsStartupProbe.Reading(now, current, voltage,
+                (status[5] & 255) | ((status[6] & 255) << 8), startupReading) : null;
         boolean charging = (flags & 0x10) != 0;
         synchronized (LIVE_LOCK) {
             integrateTo(now);

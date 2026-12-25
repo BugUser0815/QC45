@@ -209,11 +209,17 @@ Version 2.0 was promoted this way: the pre-release branch was 162 commits ahead 
 ## DC-Anrampung und stabiler Grenzbetrieb
 
 Nach einer ausdrücklichen evcc-Freigabe startet der QC45-DC-Ausgang (CHAdeMO
-oder CCS) bei 5 kW. `loadmanager.rampUpKwPerLoop` ist die maximale Erhöhung
-pro Regelschritt, kein fester Takt: Eine weitere Erhöhung wird erst freigegeben,
-wenn zwei aufeinanderfolgende Leistungswerte die letzte Vorgabe bis auf 1 kW
-erreicht haben. Das gilt auch nach einer Reduzierung. Nahe dem Zielstrom werden
+oder CCS) bei 5 kW. `loadmanager.rampUpKwPerLoop` begrenzt die Erhöhung
+pro Regelschritt. Im Normalbetrieb muss der kleinere von zwei aufeinanderfolgenden
+Leistungswerten innerhalb von 1 kW um die Vorgabe liegen.
+Das gilt auch nach einer Reduzierung. Nahe dem Zielstrom werden
 die Schritte zusätzlich anhand des verfügbaren Stromabstands verkleinert.
+
+Nur beim CCS-Start darf die Regelung einmal von 5 auf 6 kW gehen, wenn die
+Leistung trotz ausreichender Freigabe bei konstantem Strom unter 4 kW bleibt.
+Ohne zwei passende Rückmeldungen innerhalb von fünf Sekunden nimmt sie
+diesen Schritt zurück. Die [Bedingungen und Diagnose](../wiki/LoadManager.md#ccs-start-bei-geringer-leistung)
+beschreiben die zusätzliche Prüfung der CCS-Messwerte und Netzreserve.
 
 Der wirksame Stromsollwert ist das Minimum aus dem Zeitprofil,
 `loadmanager.targetA` und der Freigabegrenze. Tagsüber (Mo–Fr 06:30–18:00 Uhr
