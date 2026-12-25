@@ -31,6 +31,7 @@ public final class LoadManager extends Thread {
     private final int maxDcKw;
     private final int intervalMs;
     private final int rampUpKwPerLoop;
+    private final CcsStartupProbe ccsStartup = new CcsStartupProbe();
 
     private volatile boolean running = true;
     private boolean meterHealthy;
@@ -142,6 +143,7 @@ public final class LoadManager extends Thread {
     }
 
     void runCycle(long now) {
+        long cycleStart = System.nanoTime();
         double activePhaseTargetA = phaseTargetA(
             now, configuredTargetA, commandCeilingA, hysteresisA, daytimeTargetA);
         try {
@@ -165,6 +167,7 @@ public final class LoadManager extends Thread {
                 ChargingLimitCoordinator.LOAD_METER);
             if (!meterHealthy || externalBlock) {
                 previousActualDcKw = -1;
+                ccsStartup.interrupt();
                 limits.setGridTargetsAndPrearm(active.dcConnector, active.ac,
                     active.dcConnector > 0 ? minDcKw : 0, 0,
                     active.dcConnector == 0 ? minDcKw : 0, 0, false);
@@ -174,6 +177,7 @@ public final class LoadManager extends Thread {
             }
 
             double criticalA = currents.max();
+            if (active.dcConnector != 2) ccsStartup.interrupt();
             if (active.dcConnector == 0) {
                 previousActualDcKw = -1;
                 // Do not pre-arm the unused CHAdeMO/CCS outputs with the full
@@ -191,9 +195,11 @@ public final class LoadManager extends Thread {
                 return;
             }
 
-            int commandedDcKw = active.dcConnector == previousDcConnector
-                ? limits.effectiveDcKw() : 0;
-            if (active.dcConnector != previousDcConnector) previousActualDcKw = -1;
+            String ccsId = active.dcConnector == 2 ? ccsIdentity() : null;
+            boolean changed = ccsStartup.observeTransaction(ccsId, now)
+                || active.dcConnector != previousDcConnector;
+            int commandedDcKw = changed ? 0 : limits.effectiveDcKw();
+            if (changed) previousActualDcKw = -1;
             // Read output before computing a new limit. The lower of two
             // consecutive samples gives KSEM time to include a newly drawn kW.
             int actualDcKw = dcEligible ? station.powerKw(active.dcConnector) : 0;
@@ -204,6 +210,20 @@ public final class LoadManager extends Thread {
                     criticalA, activePhaseTargetA, hysteresisA,
                     minDcKw, requestedDcMax, rampUpKwPerLoop)
                 : 0;
+            if (active.dcConnector == 2) {
+                ChargingLimitCoordinator.Snapshot state = limits.snapshot();
+                boolean eligible = !active.bothDc && ccsId != null && dcEligible
+                    && permit == ChargingLimitCoordinator.DcPermitState.FRESH
+                    && minDcKw == CcsStartupProbe.START_KW
+                    && requestedDcMax >= CcsStartupProbe.STEP_KW
+                    && state.requestedDcKw >= CcsStartupProbe.STEP_KW
+                    && !state.blocked && !state.stageLimited;
+                CcsStartupProbe.Reading reading = CcsRawTracerV2.startupReading();
+                // Include time spent in the meter and native I/O in the age check.
+                long sampleTime = now + (System.nanoTime() - cycleStart) / 1000000L;
+                targetDcKw = ccsStartup.adjust(sampleTime, eligible, reading,
+                    commandedDcKw, actualDcKw, targetDcKw, activePhaseTargetA - criticalA);
+            }
 
             limits.setGridTargetsAndPrearm(active.dcConnector, active.ac,
                 targetDcKw, 0, 0, 0, false);
@@ -240,6 +260,7 @@ public final class LoadManager extends Thread {
         meterHealthy = false;
         healthyReads = 0;
         previousActualDcKw = -1;
+        ccsStartup.interrupt();
         safeBlockMeter();
         if (now - lastErrorLog >= 5000L) {
             System.err.println("[QC45] LoadManager failure -> DC physical Notladen="
@@ -255,6 +276,12 @@ public final class LoadManager extends Thread {
         }
     }
 
+    private String ccsIdentity() {
+        if (!(station instanceof ChargingSessionIdentityIo)) return null;
+        try { return ((ChargingSessionIdentityIo)station).sessionIdentity(2); }
+        catch (Exception unavailable) { return null; }
+    }
+
     private Active detectActive() throws Exception {
         boolean c1 = station.sessionActive(1);
         boolean c2 = station.sessionActive(2);
@@ -263,7 +290,7 @@ public final class LoadManager extends Thread {
         if (c1 && c2) dc = station.powerKw(1) >= station.powerKw(2) ? 1 : 2;
         else if (c1) dc = 1;
         else if (c2) dc = 2;
-        return new Active(dc, ac);
+        return new Active(dc, ac, c1 && c2);
     }
 
     private void logTarget(KsemClient.Currents currents, double phaseTargetA,
@@ -331,10 +358,12 @@ public final class LoadManager extends Thread {
     private static final class Active {
         final int dcConnector;
         final boolean ac;
+        final boolean bothDc;
 
-        Active(int dcConnector, boolean ac) {
+        Active(int dcConnector, boolean ac, boolean bothDc) {
             this.dcConnector = dcConnector;
             this.ac = ac;
+            this.bothDc = bothDc;
         }
     }
 }

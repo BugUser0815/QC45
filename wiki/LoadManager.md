@@ -39,7 +39,7 @@ Bereits explizit gesetzte niedrigere Werte werden nicht automatisch erhöht.
 Eine gültige evcc-Freigabe und fünf gültige KSEM-Abfragen sind Voraussetzung
 für die reguläre DC-Regelung. Eine neue DC-Sitzung startet mit 5 kW.
 
-Weitere Erhöhungen erfordern zwei aufeinanderfolgende DC-Leistungswerte,
+Reguläre Erhöhungen erfordern zwei aufeinanderfolgende DC-Leistungswerte,
 deren niedrigerer Wert die aktuelle Vorgabe bis auf 1 kW erreicht hat. Auch
 nach einer Absenkung muss die Station erst in diesen Bereich zurückkehren.
 `loadmanager.rampUpKwPerLoop` begrenzt die Erhöhung zusätzlich. Nahe dem
@@ -59,6 +59,43 @@ Messwerten. Ein einzelner hoher Wert kann daher keine weitere Erhöhung
 freischalten. Eine noch nicht umgesetzte Absenkung erzeugt keinen zusätzlichen
 Headroom. Nach Sitzungswechsel, Messfehler oder Schutzabsenkung wird diese
 Bestätigung neu aufgebaut.
+
+## CCS-Start bei geringer Leistung
+
+Bei 362 V und 8 A fließen 2.896 W. Die native Schnittstelle meldet dafür
+2 ganze kW. Damit bleibt die reguläre Freigabe auf 5 kW. Für diesen
+Startfall kann `CcsStartupProbe` die Obergrenze einmal auf 6 kW setzen.
+Das Fahrzeug bestimmt weiterhin, welchen Strom es anfordert.
+
+- Der Versuch gilt nur für CCS mit bekannter Transaktion in der ersten
+  Minute. Eine reguläre Erhöhung beendet die Möglichkeit für diese Sitzung.
+  CHAdeMO und Typ 2 bleiben unverändert.
+- Der Strom muss mindestens fünf Sekunden konstant sein. Geprüfte
+  CCS-V3-Messwerte müssen dabei mindestens 2.500 W und weniger als 4.000 W
+  zeigen und zu den nativen kW passen. Ein neuer Versuch nach einer
+  Unterbrechung einer bereits laufenden Anhebung ist ausgeschlossen.
+- evcc muss mindestens 6 kW frisch freigeben. Es dürfen weder Sperren
+  noch Schutzabsenkungen vorliegen. Zusätzlich müssen auf der höchsten
+  KSEM-Phase volle 10 A bis zum Sollwert frei sein (6 kW / 0,60 kW/A).
+  Die laufende Ladeleistung wird dafür nicht gutgeschrieben.
+- Erst zwei frische Rückmeldungen von 5 bis 7 kW innerhalb von fünf Sekunden
+  erlauben die Rückkehr zur normalen Regelung. Andernfalls geht die Vorgabe
+  spätestens im ersten Regelzyklus nach Ablauf auf höchstens 5 kW zurück.
+  Bei Wegfall der Voraussetzungen gelten Reduzierungen sofort.
+
+Im Integrationslog zeigt `CCS startup step 5->6kW` die gemessenen Watt
+und Ampere beim Versuch. `confirmed` kennzeichnet die bestätigte Reaktion,
+`cancelled` eine Rücknahme. Bei Messfehlern und externen Sperren hat der
+bestehende Schutzpfad Vorrang.
+
+Ein Messwert von 8 A benennt die Ursache noch nicht. Bei 5 kW und 500 V
+Nennspannung berechnet der CCS-Controller v6 vor dem Aufbau der Spannung
+8 A. Bei gemessenen 361 bis 362 V ergeben sich 12 A, bei 6 kW 16 A.
+Fordert das Fahrzeug weiterhin 8 A an, bleibt die weitergereichte Anforderung
+bei 8 A. Zur Unterscheidung braucht man aus derselben Sitzung die
+DIN-Felder `EVTargetCurrent`, `EVSEMaximumCurrentLimit`, die gemessene
+Spannung und die Stromvorgabe an das Leistungsteil. Der serielle
+V3-Status allein liefert nur die Ausgangswerte.
 
 ## Haltebereich und Reduktionen
 
