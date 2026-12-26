@@ -33,6 +33,8 @@ final class CcsTraceSession {
         connected = false;
     }
 
+    synchronized boolean cablePresent() { return connected; }
+
     synchronized boolean capturing(long now) {
         return !onlyWhenConnected || (captureUntil > 0L && now <= captureUntil);
     }

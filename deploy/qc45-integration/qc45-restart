@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Install on the Geode. Never execute a reboot here. This only asks the
+# running integration to re-check the SAME uninterrupted idle period.
+set -euo pipefail
+umask 077
+cd /home/mobie/evcsd/.qc45-restart || exit 1
+[[ -f ready && ! -L ready ]] || exit 1
+read -r epoch < ready
+[[ $epoch =~ ^[0-9a-f]{32}$ ]] || exit 1
+if [[ $# == 1 && $1 == status ]]; then
+    printf 'epoch=%s\n' "$epoch"
+    if [[ -x /usr/local/sbin/qc45-restart-ccs ]]; then echo 'ccs=1'; fi
+    exit 0
+fi
+[[ $# == 2 && ($1 == STATION || $1 == CCS) && $2 == "$epoch" ]] || exit 1
+id=$(tr -d '-' < /proc/sys/kernel/random/uuid)
+[[ $id =~ ^[0-9a-f]{32}$ ]] || exit 1
+temp=$(mktemp .request.XXXXXXXX)
+trap 'rm -f -- "$temp"' EXIT
+printf '%s %s %s\n' "$1" "$epoch" "$id" > "$temp"
+# The deployer may SSH as root while EVCSD owns the mode-0700 directory.
+# Keep the request private and readable by the receiving process.
+if (( EUID == 0 )); then chown -h --reference=. "$temp"; fi
+ln -T "$temp" request || exit 1
+for ((i=0;i<110;i++)); do
+    if [[ -f result ]] && read -r reply state < result && [[ $reply == "$id" ]]; then
+        printf '%s\n' "$state"
+        [[ $state == SENT ]]
+        exit
+    fi
+    sleep 0.1
+done
+# No retry. The machine may already be going down.
+exit 2

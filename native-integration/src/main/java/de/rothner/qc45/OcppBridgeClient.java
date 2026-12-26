@@ -163,6 +163,14 @@ public final class OcppBridgeClient extends Thread implements Ocpp15BridgeServer
 
     /** Forward an OCPP CALL and wait for CALLRESULT/CALLERROR. */
     public String call(String action, String payload, int timeoutMs) throws Exception {
+        RestartGuard guard = restartGuard;
+        if (guard == null || !"Authorize".equals(action)) return callBackend(action, payload, timeoutMs);
+        if (!guard.beginStart()) throw new IOException("Restart in progress");
+        try { return callBackend(action, payload, timeoutMs); }
+        finally { guard.endActivity(); }
+    }
+
+    private String callBackend(String action, String payload, int timeoutMs) throws Exception {
         if (timeoutMs <= 0) throw new IllegalArgumentException("OCPP timeout must be positive");
         WebSocket s = ws;
         if (s == null || !s.isOpen()) throw new IOException("OCPP backend not connected");
@@ -248,7 +256,23 @@ public final class OcppBridgeClient extends Thread implements Ocpp15BridgeServer
             } else sendResult(uid, "{\"status\":\"Rejected\"}");
             return;
         }
-        if ("Reset".equals(action)) { sendResult(uid, "{\"status\":\"Rejected\"}"); return; }
+        if ("Reset".equals(action)) {
+            final String resetId = uid;
+            final boolean[] acknowledged = {false};
+            try {
+                reset(msg, new RestartGuard.Accepted() {
+                    public void send() throws IOException {
+                        sendResult(resetId, "{\"status\":\"Accepted\"}");
+                        acknowledged[0] = true;
+                    }
+                });
+            } catch (IOException error) {
+                if (!acknowledged[0]) throw error;
+                System.err.println("[QC45] accepted OCPP reset failed: " + error);
+            }
+            if (!acknowledged[0]) sendResult(uid, "{\"status\":\"Rejected\"}");
+            return;
+        }
         if ("UnlockConnector".equals(action)) { sendResult(uid, "{\"status\":\"NotSupported\"}"); return; }
         sendError(uid, "NotSupported", "Unsupported action: " + action);
     }
@@ -281,6 +305,32 @@ public final class OcppBridgeClient extends Thread implements Ocpp15BridgeServer
         return 0;
     }
 
+    volatile RestartGuard restartGuard;
+    private boolean transactionMapValid = true;
+    private final Set<String> resetIds = new LinkedHashSet<String>();
+
+    boolean idleForRestart() {
+        synchronized (txConnector) { return transactionMapValid && txConnector.isEmpty(); }
+    }
+
+    // Only an exact Reset CALL on a verified backend connection. No parameters
+    // are ever passed through to the OS. Hard also honours the no-charge rule.
+    static boolean validReset(String msg) {
+        return msg.matches("\\s*\\[\\s*2\\s*,\\s*\"[A-Za-z0-9._:-]{1,36}\"\\s*,\\s*"
+            + "\"Reset\"\\s*,\\s*\\{\\s*\"type\"\\s*:\\s*\"(Hard|Soft)\"\\s*\\}\\s*\\]\\s*");
+    }
+
+    boolean reset(String msg, RestartGuard.Accepted reply) throws IOException {
+        RestartGuard guard = restartGuard;
+        if (guard == null || insecure || !validReset(msg)) return false;
+        String id = arrayString(msg, 1);
+        synchronized (resetIds) {
+            if (!resetIds.add(id)) return false;
+            if (resetIds.size() > 128) resetIds.remove(resetIds.iterator().next());
+        }
+        return guard.request(RestartGuard.Target.STATION, guard.ready(), reply);
+    }
+
     private void loadTransactionMap() {
         if (!transactionMapFile.isFile()) return;
         Properties properties = new Properties();
@@ -293,12 +343,13 @@ public final class OcppBridgeClient extends Thread implements Ocpp15BridgeServer
                 int connector = Integer.parseInt(String.valueOf(entry.getValue()));
                 if (tx >= 0 && connector >= 1 && connector <= 3) {
                     txConnector.put(Integer.valueOf(tx), Integer.valueOf(connector));
-                }
+                } else transactionMapValid = false;
             }
             System.out.println("[QC45] loaded " + txConnector.size()
                 + " persisted OCPP transaction mapping(s)");
         } catch (Throwable e) {
             System.err.println("[QC45] transaction mapping load failed: " + e);
+            transactionMapValid = false;
             txConnector.clear();
         } finally {
             if (in != null) try { in.close(); } catch (Throwable ignored) {}

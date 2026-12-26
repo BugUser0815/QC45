@@ -64,6 +64,8 @@ final class FleetAutoCharge {
     }
 
     // Only the freshly observed DIN SessionSetupReq identifies the CCS vehicle.
+    synchronized boolean busyForRestart() { return owned != null || fresh(current); }
+
     synchronized Vehicle vehicle() {
         return fresh(current) ? new Vehicle(current.token, current.evccId) : null;
     }

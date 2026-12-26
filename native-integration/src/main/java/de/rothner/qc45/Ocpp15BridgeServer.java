@@ -167,7 +167,36 @@ public final class Ocpp15BridgeServer {
         }
     }
 
-    private String dispatch(String op, String xml) throws Exception {
+    volatile RestartGuard restartGuard;
+
+    boolean idleForRestart() {
+        synchronized (activeTransactions) { if (!activeTransactions.isEmpty()) return false; }
+        if (access.authPending(System.currentTimeMillis())) return false;
+        synchronized (lastNativeStatus) {
+            for (String status : lastNativeStatus.values()) {
+                if (!"Available".equalsIgnoreCase(status) && !"Faulted".equalsIgnoreCase(status)
+                        && !"Unavailable".equalsIgnoreCase(status)) return false;
+            }
+        }
+        return true;
+    }
+
+    String dispatch(String op, String xml) throws Exception {
+        RestartGuard guard = restartGuard;
+        boolean start = "authorize".equals(op) || "startTransaction".equals(op);
+        boolean stop = "stopTransaction".equals(op);
+        if (guard == null || (!start && !stop)) return handleOperation(op, xml);
+        if (stop) guard.beginStop();
+        else if (!guard.beginStart()) {
+            String id = "startTransaction".equals(op) ? "<transactionId>-1</transactionId>" : "";
+            return soapEnvelope("<" + op + "Response xmlns=\"" + OCPP15_NS + "\">" + id
+                + "<idTagInfo><status>Invalid</status></idTagInfo></" + op + "Response>");
+        }
+        try { return handleOperation(op, xml); }
+        finally { guard.endActivity(); }
+    }
+
+    private String handleOperation(String op, String xml) throws Exception {
         if ("bootNotification".equals(op)) {
             String vendor = first(xml, "chargePointVendor", "chargePointManufacturer", "vendor");
             if (vendor.length() == 0) vendor = "EFACEC";

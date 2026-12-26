@@ -8,8 +8,10 @@ verwendeten Smartgrid-Webanwendung:
 /home/mobie/evcsd/webapps/smartgrid/WEB-INF/lib/qc45-integration.jar
 ```
 
-Nach jedem echten oder erzwungenen Deployment wird die **komplette QC45 neu
-gestartet**. Ein reiner Prüflauf ohne Quelländerung löst keinen Reboot aus.
+Die laufende Integration muss vor einem Neustart alle drei Anschlüsse als
+frei bestätigen. **Vor der ersten Aktivierung den Pi-Deployer aktualisieren**
+und die [Einrichtung der Neustarts](NEUSTART.md) beachten. Ein älterer
+Deployer bricht mit dem neuen Prüfskript vor dem Upload ab.
 
 ## Ablauf und Absicherung
 
@@ -27,8 +29,8 @@ gestartet**. Ein reiner Prüflauf ohne Quelländerung löst keinen Reboot aus.
   von SSH; der alte Geode kann länger als drei Minuten benötigen
 - bei erfolgloser Startprüfung: Health-Datei, Prozessprüfung und begrenzte
   Stationslogs vor dem Rollback sichern und ausgeben
-- automatisches JAR-Rollback mit erneutem Komplettneustart, wenn der neue Stand
-  nicht sauber startet
+- JAR-Rollback bei Startfehlern. Ohne erneute Freigabe bleibt die Aktivierung
+  der Sicherung dem Wartungsfenster vorbehalten
 - Aufbewahrung der fünf neuesten Sicherungen
 
 ## Voraussetzungen
@@ -132,7 +134,7 @@ journalctl --user -u qc45-integration-deploy.service -n 200 --no-pager
 ```
 
 Der Timer prüft minütlich. Nur Änderungen an `native-integration/src` oder
-`native-integration/pom.xml` lösen Build, Installation und Reboot aus.
+`native-integration/pom.xml` lösen einen Build aus. Installation und Neustart brauchen eine gültige Freigabe.
 
 Die Deployer laufen lokal auf dem Raspberry: GitHub-Änderungen werden erst
 nach erneutem Ausführen von `./install.sh` wirksam. Für `10.0.40.50` muss

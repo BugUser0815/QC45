@@ -28,6 +28,20 @@ public final class Integration {
     private final EvcsdLagMonitor lagMonitor;
     private final RemoteStartAuthorizationFix remoteStartAuthorizationFix;
     private AutoChargeServer autoCharge;
+    private RestartService restartService;
+
+    private static final class RestartProbe implements RestartGuard.Probe {
+        final ReflectionQC45 station;
+        volatile Integration integration;
+        RestartProbe(ReflectionQC45 station) { this.station = station; }
+        public boolean idle() throws Exception {
+            Integration app = integration;
+            return app != null && app.isHealthy() && app.ocppBridge != null && app.ocpp15Bridge != null
+                && app.ocppBridge.idleForRestart() && app.ocpp15Bridge.idleForRestart()
+                && (app.autoCharge == null || !app.autoCharge.policy.busyForRestart())
+                && !CcsTraceSession.CURRENT.cablePresent() && station.idleForRestart();
+        }
+    }
     private boolean startupHealthy = true;
 
     private Integration(ChargingLimitCoordinator limits,
@@ -237,6 +251,11 @@ public final class Integration {
         try { authFix = RemoteStartAuthorizationFix.start(station); }
         catch (Throwable e) { System.err.println("[QC45] RemoteStart authorization helper disabled: " + e); }
 
+        RestartProbe restartProbe = new RestartProbe(station);
+        RestartGuard restarts = new RestartGuard(restartProbe, new RestartGuard.Clock() {
+            public long millis() { return System.nanoTime() / 1000000L; }
+        }, new RestartService.SystemCommand());
+        station.restartGuard = restarts;
         OcppBridgeClient ocppBridge = null;
         Ocpp15BridgeServer ocpp15Bridge = null;
         boolean communicationsReady = true;
@@ -251,6 +270,7 @@ public final class Integration {
                     bool(p, "ocpp.tls.insecure", false),
                     p.getProperty("ocpp.transactionMapFile",
                         "/home/mobie/evcsd/qc45-active-transactions.properties").trim());
+                ocppBridge.restartGuard = restarts;
                 ocppBridge.start();
 
                 if (bool(p, "ocpp15.loopback.enabled", true)) {
@@ -261,6 +281,7 @@ public final class Integration {
                         positiveInt(p, "ocpp15.loopback.heartbeatInterval", 60),
                         positiveInt(p, "ocpp15.bridge.timeoutMs", 10000),
                         ocppBridge, station, limits);
+                    ocpp15Bridge.restartGuard = restarts;
                     ocpp15Bridge.start();
                 }
             } catch (Throwable e) {
@@ -302,6 +323,7 @@ public final class Integration {
                     positiveInt(p, "evcsd.lagmonitor.restartConsecutive", 3),
                     positiveInt(p, "evcsd.lagmonitor.idleStableMs", 30000),
                     p.getProperty("evcsd.lagmonitor.restartCommand", "sudo -n /sbin/reboot"));
+                lagMonitor.restartGuard = restarts;
                 lagMonitor.start();
             } catch (Throwable e) {
                 System.err.println("[QC45] EVCSD lag monitor disabled after startup error: " + e);
@@ -329,6 +351,9 @@ public final class Integration {
             }
         }
         integration.startupHealthy = safetyReady && communicationsReady;
+        restartProbe.integration = integration;
+        integration.restartService = new RestartService(restarts, RestartService.DIRECTORY);
+        integration.restartService.start();
         if (safetyReady) {
             System.out.println("[QC45] native integration started safety=fail-closed AC+DC coordinator=active");
             System.out.println("[QC45] power requests DC=AUTO " + maxDcKw
@@ -521,6 +546,7 @@ public final class Integration {
     }
 
     public void stop() {
+        if (restartService != null) restartService.shutdown();
         try { limits.setBlocked(ChargingLimitCoordinator.SHUTDOWN, true); }
         catch (Throwable e) { System.err.println("[QC45] shutdown safety zero failed: " + e); }
 

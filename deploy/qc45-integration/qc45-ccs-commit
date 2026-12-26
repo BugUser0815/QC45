@@ -1,0 +1,9 @@
+#!/bin/sh
+# Forced command of the dedicated key on EVAcharge SE (BusyBox ash).
+# A failed or delayed SSH login or a missing commit must never reboot it.
+set -eu
+[ "$#" -eq 0 ] || exit 1
+printf 'READY\n'
+IFS= read -r -t 2 decision || exit 1
+[ "$decision" = COMMIT ] || exit 1
+exec /sbin/reboot

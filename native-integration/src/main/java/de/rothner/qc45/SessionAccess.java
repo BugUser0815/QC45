@@ -76,6 +76,10 @@ final class SessionAccess {
         }
     }
 
+    synchronized boolean authPending(long now) {
+        return local != null && (now < local.at || now - local.at <= PENDING_MS);
+    }
+
     synchronized Entry current(int connector) { return active[connector]; }
 
     Entry matched(int connector, Object nativeTransaction) {
