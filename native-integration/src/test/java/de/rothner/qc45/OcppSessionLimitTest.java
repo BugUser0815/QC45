@@ -63,6 +63,7 @@ public final class OcppSessionLimitTest {
         second.check(END + 1000L);
         assertEquals(1, station.stops.size());
         assertEquals("1:41:initial", station.stops.get(0));
+        assertEquals(START, station.lastStart);
         second.ended(41);
         second.shutdown();
         limit().check(END + 60000L);
@@ -137,6 +138,60 @@ public final class OcppSessionLimitTest {
         assertNull(ReflectionQC45.timedStopTarget(tx, 5, null));
     }
 
+    @Test public void changedUniqueIdNeedsAnExactReportedStartAndTransaction() throws Exception {
+        ReportedTx tx = new ReportedTx();
+        assertEquals("45", ReflectionQC45.timedStopTarget(tx, 45, "preliminary", START));
+        assertEquals("45", ReflectionQC45.timedStopTarget(tx, 45, null, START));
+        assertNull(ReflectionQC45.timedStopTarget(tx, 45, "preliminary", START+1));
+        assertNull(ReflectionQC45.timedStopTarget(tx, 45, "preliminary", 0));
+        assertNull(ReflectionQC45.timedStopTarget(tx, 46, "preliminary", START));
+        tx.reported = 0;
+        assertNull(ReflectionQC45.timedStopTarget(tx, 45, "preliminary", START));
+        tx.reported = 1;
+        tx.conflictingId = 46;
+        assertNull(ReflectionQC45.timedStopTarget(tx, 45, "preliminary", START));
+        tx.conflictingId = -1;
+        tx.time = null;
+        assertNull(ReflectionQC45.timedStopTarget(tx, 45, "preliminary", START));
+    }
+
+    @Test public void restoredDeadlineTargetsOnlyTheConfirmedVehicleAtFourHours() throws Exception {
+        final ReportedTx tx = new ReportedTx();
+        final List<String> requests = new ArrayList<String>();
+        OcppSessionLimit.Station target = new OcppSessionLimit.Station() {
+            public String sessionIdentity(int c) { return "provisional"; }
+            public void stopExpiredSession(int c, int id, String localId, long startedAt) throws Exception {
+                String match = ReflectionQC45.timedStopTarget(tx, id, localId, startedAt);
+                if (match == null) throw new IOException("different session");
+                requests.add(c + ":" + match);
+            }
+        };
+        File file = new File(temp.getRoot(), "confirmed.limits");
+        OcppSessionLimit first = new OcppSessionLimit(target, file);
+        first.started(2, 45, TIMESTAMP, START+3000L, first.identity(2));
+        first.shutdown();
+        OcppSessionLimit restored = new OcppSessionLimit(target, file);
+        restored.check(END-1);
+        assertTrue(requests.isEmpty());
+        restored.check(END);
+        assertEquals(java.util.Collections.singletonList("2:45"), requests);
+        tx.time.setTimeInMillis(END+1);
+        restored.check(END+30000L);
+        assertEquals(1, requests.size());
+        restored.shutdown();
+    }
+
+    public static final class ReportedTx {
+        int reported = 1;
+        int conflictingId = -1;
+        java.util.Calendar time = java.util.Calendar.getInstance();
+        ReportedTx() { time.setTimeInMillis(START); }
+        public String getUniqueId() { return "45"; }
+        public Short getStartReported() { return Short.valueOf((short)reported); }
+        public java.util.Calendar getStartTime() { return time; }
+        public int getCentralSystemTransactionId() { return conflictingId; }
+    }
+
     public static final class Tx {
         private final String local;
         private final int tx;
@@ -147,9 +202,11 @@ public final class OcppSessionLimitTest {
 
     private static final class Station implements OcppSessionLimit.Station {
         boolean failFirst;
+        long lastStart;
         final List<String> stops = new ArrayList<String>();
         public String sessionIdentity(int c) { return "local-" + c; }
-        public void stopExpiredSession(int c, int tx, String id) throws Exception {
+        public void stopExpiredSession(int c, int tx, String id, long startedAt) throws Exception {
+            lastStart = startedAt;
             stops.add(c + ":" + tx + ":" + id);
             if (c == 1 && failFirst) throw new IOException("native stop rejected");
         }

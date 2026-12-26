@@ -12,7 +12,9 @@ final class SessionAccess {
     static final class Entry {
         final int connector, method, tx;
         final String localId, idTag, evccId;
-        Entry(int connector, int method, int tx, String localId, String idTag, String evccId) {
+        final long startedAt;
+        Entry(int connector, int method, int tx, String localId, String idTag, String evccId, long startedAt) {
+            this.startedAt = startedAt;
             this.connector = connector;
             this.method = method;
             this.tx = tx;
@@ -50,7 +52,7 @@ final class SessionAccess {
     }
 
     synchronized void accepted(long request, int connector, int tx, String localId,
-                               String idTag, long received, FleetAutoCharge.Vehicle vehicle,
+                               String idTag, long received, long startedAt, FleetAutoCharge.Vehicle vehicle,
                                boolean autoCharge) {
         if (connector < 1 || connector > 3 || tx < 0 || sequence[connector] != request) return;
         Hint start = remote[connector];
@@ -65,7 +67,7 @@ final class SessionAccess {
         }
         int method = connector == 2 && autoCharge ? AUTOCHARGE
             : fromBackend ? REMOTE : card ? RFID : OCPP;
-        active[connector] = new Entry(connector, method, tx, localId, idTag, evcc);
+        active[connector] = new Entry(connector, method, tx, localId, idTag, evcc, startedAt);
     }
 
     synchronized void ended(int tx) {
@@ -82,7 +84,7 @@ final class SessionAccess {
         try {
             // Same identity check as the four-hour timer. A missing or ambiguous
             // live identity must never expose an earlier driver's details.
-            if (ReflectionQC45.timedStopTarget(nativeTransaction, e.tx, e.localId) == null) return null;
+            if (ReflectionQC45.timedStopTarget(nativeTransaction, e.tx, e.localId, e.startedAt) == null) return null;
             return current(connector) == e ? e : null;
         } catch (Exception unavailable) { return null; }
     }

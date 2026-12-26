@@ -30,9 +30,20 @@ public final class ModbusServerTest {
 
     public static final class Transaction {
         final String card;
+        String identity = "1234";
+        Short reported;
+        java.util.Calendar start;
         Transaction(String card) { this.card = card; }
+        public Short getStartReported() { return reported; }
+        public java.util.Calendar getStartTime() { return start; }
+        void confirm(int tx, long time) {
+            identity = String.valueOf(tx);
+            reported = Short.valueOf((short)1);
+            start = java.util.Calendar.getInstance();
+            start.setTimeInMillis(time);
+        }
         public String getClientId() { return card; }
-        public String getUniqueId() { return "1234"; }
+        public String getUniqueId() { return identity; }
     }
 
     private static void assertIdentifier(ModbusServer server, int address, String value) throws Exception {
@@ -64,10 +75,10 @@ public final class ModbusServerTest {
         byte[] request = { 3, 0, 126, 0, 108 };
         try {
             access.remoteStart(2, "000Remote", 1000);
-            access.accepted(access.begin(2), 2, 0x1234abcd, "1234", "000Remote", 2000,
+            access.accepted(access.begin(2), 2, 0x1234abcd, "1234", "000Remote", 2000, 2000,
                 new FleetAutoCharge.Vehicle("flow1", "020011223344"), false);
             access.authorized("0004ABC", 2001);
-            access.accepted(access.begin(3), 3, 5, "1234", "0004ABC", 2500, null, false);
+            access.accepted(access.begin(3), 3, 5, "1234", "0004ABC", 2500, 2500, null, false);
             byte[] r = server.read(3, request);
             assertEquals(218, r.length);
             assertEquals(1, word(r, 186));
@@ -92,19 +103,51 @@ public final class ModbusServerTest {
         } finally { TestCentral.ccs.transaction = null; TestCentral.ac.transaction = null; }
     }
 
+    @Test public void efacecReplacesTheProvisionalNumberOnAutoChargeAndRfid() throws Exception {
+        ReflectionQC45 station = new ReflectionQC45(TestCentral.class, Object.class);
+        ModbusServer server = new ModbusServer(station,
+            new ChargingLimitCoordinator(station, 5, 50, 5, 43), "127.0.0.1", 1502, "", 1);
+        long start = 1767225600123L;
+        SessionAccess access = station.sessionAccess;
+        TestCentral.ccs.transaction = new Transaction("020011223344");
+        TestCentral.ac.transaction = new Transaction("0004ABC");
+        byte[] request = { 3, 0, 126, 0, 108 };
+        try {
+            access.accepted(access.begin(2), 2, 123456789, "1234", "020011223344", start+1000, start,
+                new FleetAutoCharge.Vehicle("flow-A", "020011223344"), true);
+            access.authorized("0004ABC", start+1500);
+            access.accepted(access.begin(3), 3, 7654321, "1234", "0004ABC", start+2500, start+1500, null, false);
+            TestCentral.ccs.transaction.confirm(123456789, start);
+            TestCentral.ac.transaction.confirm(7654321, start+1500);
+            byte[] r = server.read(3, request);
+            assertEquals(SessionAccess.AUTOCHARGE, word(r, 194));
+            assertEquals("020011223344", text(r, 187));
+            assertEquals("020011223344", text(r, 197));
+            assertEquals(SessionAccess.RFID, word(r, 214));
+            assertEquals("0004ABC", text(r, 217));
+            // An ID alone is insufficient, even with the same tag.
+            TestCentral.ccs.transaction.confirm(123456789, start+1);
+            r = server.read(3, request);
+            for (int i = 187; i <= 213; i++) assertEquals(0, word(r, i));
+            assertEquals(SessionAccess.RFID, word(r, 214));
+            access.ended(7654321);
+            assertEquals(0, word(server.read(3, request), 214));
+        } finally { TestCentral.ccs.transaction = null; TestCentral.ac.transaction = null; }
+    }
+
     @Test public void noCrossSessionOrUnverifiedIdentityEvenOnDelayedResponses() throws Exception {
         SessionAccess a = new SessionAccess();
         long stale = a.begin(2), next = a.begin(2);
         a.authorized("123", 10);
-        a.accepted(next, 2, 100, "1234", "123", 70000, null, false);
-        a.accepted(stale, 2, 99, "999", "old", 50, null, false);
+        a.accepted(next, 2, 100, "1234", "123", 70000, 70000, null, false);
+        a.accepted(stale, 2, 99, "999", "old", 50, 50, null, false);
         a.ended(99);
         assertEquals(100, a.current(2).tx);
         assertEquals(SessionAccess.OCPP, a.current(2).method);
         assertEquals(null, a.matched(2, null));
-        a.accepted(a.begin(2), 2, 101, "different", "new", 80000, null, false);
+        a.accepted(a.begin(2), 2, 101, "different", "new", 80000, 80000, null, false);
         assertEquals(null, a.matched(2, new Transaction("new")));
-        a.accepted(a.begin(1), 1, 200, "1234", "020011223344", 81000,
+        a.accepted(a.begin(1), 1, 200, "1234", "020011223344", 81000, 81000,
             new FleetAutoCharge.Vehicle("flow", "020011223344"), false);
         assertEquals(SessionAccess.OCPP, a.current(1).method);
         assertEquals(null, a.current(1).evccId);
