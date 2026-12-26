@@ -680,7 +680,7 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
         RestartGuard guard = restartGuard;
         if (guard != null && !guard.beginStart()) throw new IllegalStateException("Restart in progress");
         try { startNative(idTag, connector); }
-        finally { if (guard != null) guard.endStart(); }
+        finally { if (guard != null) guard.endActivity(); }
     }
 
     private void startNative(String idTag, int connector) throws Exception {

@@ -133,7 +133,12 @@ For repeatable deployments use:
 deploy/qc45-integration
 ```
 
-The deployment path builds/tests the JAR, installs it into the existing `smartgrid` webapp and restarts the complete QC45 so EVCSD, Tomcat and the native integration start from a consistent state.
+The deployment path builds and tests the JAR. Installation and a full system
+restart require a current idle grant from the running integration. See the
+[restart setup](../deploy/qc45-integration/NEUSTART.md) before upgrading an
+older installation. The same guard covers OCPP Reset, the two Pi commands
+for station and CCS, the lag monitor and rollback. Active or suspended
+transactions, ongoing authorizations and incomplete readings veto a restart.
 
 Typical persistent integration log:
 

@@ -167,7 +167,7 @@ public final class OcppBridgeClient extends Thread implements Ocpp15BridgeServer
         if (guard == null || !"Authorize".equals(action)) return callBackend(action, payload, timeoutMs);
         if (!guard.beginStart()) throw new IOException("Restart in progress");
         try { return callBackend(action, payload, timeoutMs); }
-        finally { guard.endStart(); }
+        finally { guard.endActivity(); }
     }
 
     private String callBackend(String action, String payload, int timeoutMs) throws Exception {

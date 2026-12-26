@@ -163,6 +163,8 @@ jar_listing="$work_dir/integration-jar.list"
 required_classes=(
     de/rothner/qc45/BootstrapListener.class
     de/rothner/qc45/IntegrationHealth.class
+    de/rothner/qc45/RestartGuard.class
+    de/rothner/qc45/RestartService.class
     de/rothner/qc45/ChargingLimitCoordinator.class
     de/rothner/qc45/LoadManager.class
     de/rothner/qc45/GridFailback.class

@@ -22,7 +22,7 @@ final class RestartGuard {
     private final Clock clock;
     private final Probe probe;
     private final Command command;
-    private int starting;
+    private int inFlight;
     private long generation, lastSample, idleSince, holdUntil;
     private boolean sampled, reserved, stopped;
     private String epoch;
@@ -42,13 +42,20 @@ final class RestartGuard {
 
     synchronized boolean beginStart() {
         invalidate();
-        if (reserved || clock.millis() < holdUntil) return false;
-        starting++;
+        if (stopped || reserved || clock.millis() < holdUntil) return false;
+        inFlight++;
         return true;
     }
 
-    synchronized void endStart() {
-        starting--;
+    // Never refuse a StopTransaction. Protect the final billing exchange
+    // even after the bridge has already removed its transaction mapping.
+    synchronized void beginStop() {
+        invalidate();
+        inFlight++;
+    }
+
+    synchronized void endActivity() {
+        inFlight--;
         invalidate();
     }
 
@@ -66,7 +73,7 @@ final class RestartGuard {
         long version, before;
         synchronized (this) {
             before = clock.millis();
-            if (reserved || starting != 0 || stopped || before < holdUntil) return;
+            if (reserved || inFlight != 0 || stopped || before < holdUntil) return;
             version = generation;
         }
         boolean ok = idle();

@@ -67,7 +67,7 @@ public class RestartGuardTest implements RestartGuard.Clock, RestartGuard.Probe,
             assertTrue(guard.beginStart());
             assertFalse(guard.request(target, e, null));
             assertNull(settle());
-            guard.endStart();
+            guard.endActivity();
             race = true;
             assertFalse(guard.request(target, settle(), null));
             race = false;
@@ -163,6 +163,34 @@ public class RestartGuardTest implements RestartGuard.Clock, RestartGuard.Probe,
         assertFalse(station.idleForRestart());
         c.modules = new Module[0];
         assertFalse(station.idleForRestart());
+    }
+
+    @Test public void soapAuthorizationAndBillingAreGuardedUntilCompletion() throws Exception {
+        final String[] forwarded = {""};
+        Ocpp15BridgeServer.Upstream upstream = new Ocpp15BridgeServer.Upstream() {
+            public String call(String action, String payload, int timeoutMs) {
+                forwarded[0] += action;
+                assertNull(settle());
+                return "{\"idTagInfo\":{\"status\":\"Accepted\"}}";
+            }
+            public void rememberTransaction(int id, int connector) {}
+            public void forgetTransaction(int id) {}
+        };
+        Ocpp15BridgeServer soap = new Ocpp15BridgeServer("127.0.0.1", 9000, "/test", 60, 1000,
+            upstream, station, new ChargingLimitCoordinator(station, 1, 45, 1, 22));
+        soap.restartGuard = guard;
+        settle();
+        soap.dispatch("authorize", "<req><idTag>TEST</idTag></req>");
+        assertFalse(soap.idleForRestart());
+        soap.dispatch("stopTransaction", "<req><transactionId>1</transactionId></req>");
+        assertEquals("AuthorizeStopTransaction", forwarded[0]);
+        assertNull(guard.ready());
+        assertTrue(request(settle()));
+        assertTrue(soap.dispatch("authorize", "<req/>").contains("Invalid"));
+        assertTrue(soap.dispatch("startTransaction", "<req/>").contains("Invalid"));
+        assertEquals("AuthorizeStopTransaction", forwarded[0]);
+        soap.dispatch("stopTransaction", "<req><transactionId>2</transactionId></req>");
+        assertEquals("AuthorizeStopTransactionStopTransaction", forwarded[0]);
     }
 
     @Test public void strictOcppResetAndResponseOrdering() throws Exception {

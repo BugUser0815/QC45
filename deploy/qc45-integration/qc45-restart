@@ -18,6 +18,9 @@ id=$(tr -d '-' < /proc/sys/kernel/random/uuid)
 temp=$(mktemp .request.XXXXXXXX)
 trap 'rm -f -- "$temp"' EXIT
 printf '%s %s %s\n' "$1" "$epoch" "$id" > "$temp"
+# The deployer may SSH as root while EVCSD owns the mode-0700 directory.
+# Keep the request private and readable by the receiving process.
+if (( EUID == 0 )); then chown -h --reference=. "$temp"; fi
 ln -T "$temp" request || exit 1
 for ((i=0;i<110;i++)); do
     if [[ -f result ]] && read -r reply state < result && [[ $reply == "$id" ]]; then

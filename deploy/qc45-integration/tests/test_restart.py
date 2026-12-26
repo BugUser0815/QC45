@@ -83,3 +83,27 @@ class GuardedRestartTest(unittest.TestCase):
                 r = subprocess.run(['bash', '-c', src, 'test'] + line, capture_output=True, timeout=2)
                 self.assertNotEqual(r.returncode, 0)
                 self.assertEqual(pending.read_text(), 'busy')
+
+    def test_completed_private_request_is_acknowledged_once(self):
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            src = (ROOT / 'qc45-restart').read_text().replace('/home/mobie/evcsd/.qc45-restart', d)
+            Path(d, 'ready').write_text(self.epoch + '\n')
+            with subprocess.Popen(['bash', '-c', src, 'test', 'STATION', self.epoch],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+                request = Path(d, 'request')
+                for _ in range(100):
+                    if request.exists() or child.poll() is not None:
+                        break
+                    time.sleep(.02)
+                self.assertEqual(request.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(request.stat().st_uid, Path(d).stat().st_uid)
+                target, epoch, ident = request.read_text().split()
+                self.assertEqual((target, epoch), ('STATION', self.epoch))
+                self.assertRegex(ident, r'^[0-9a-f]{32}$')
+                request.unlink()
+                Path(d, 'result').write_text(ident + ' SENT\n')
+                stdout, stderr = child.communicate(timeout=3)
+                self.assertEqual(child.returncode, 0, stderr)
+                self.assertEqual(stdout, 'SENT\n')
+                self.assertFalse(request.exists())
