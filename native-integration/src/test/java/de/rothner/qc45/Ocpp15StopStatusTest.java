@@ -17,6 +17,23 @@ import static org.junit.Assert.*;
 public final class Ocpp15StopStatusTest {
     @org.junit.Rule public org.junit.rules.TemporaryFolder temp = new org.junit.rules.TemporaryFolder();
 
+    @Test public void onlyAcceptedStartCarriesTheActualOcppTokenAndAuthorization() throws Exception {
+        Fixture f = new Fixture();
+        f.dispatch("authorize", "<authorizeRequest><idTag>test</idTag></authorizeRequest>");
+        f.start(3);
+        assertEquals("test", f.bridge.access.current(3).idTag);
+        assertEquals(SessionAccess.RFID, f.bridge.access.current(3).method);
+        f.bridge.access.remoteStart(2, "test", System.currentTimeMillis());
+        f.start(2);
+        assertEquals(SessionAccess.REMOTE, f.bridge.access.current(2).method);
+        f.stop(77);
+        assertNull(f.bridge.access.current(3));
+        assertEquals(78, f.bridge.access.current(2).tx);
+        f.backend.reject = true;
+        f.start(2);
+        assertNull(f.bridge.access.current(2));
+    }
+
     @Test public void fourHourLimitWaitsForNativeStopAndForwardsTheActualMeter() throws Exception {
         Fixture f = new Fixture();
         OcppSessionLimit limit = new OcppSessionLimit(f.station,
@@ -214,6 +231,7 @@ public final class Ocpp15StopStatusTest {
         String stopPayload;
 
         public String call(String action, String payload, int timeoutMs) throws Exception {
+            if ("Authorize".equals(action)) return "{\"idTagInfo\":{\"status\":\"Accepted\"}}";
             if ("StartTransaction".equals(action) && reject)
                 return "{\"transactionId\":77,\"idTagInfo\":{\"status\":\"Blocked\"}}";
             if ("StopTransaction".equals(action)) stopPayload = payload;

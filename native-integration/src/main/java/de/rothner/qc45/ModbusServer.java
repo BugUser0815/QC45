@@ -188,7 +188,7 @@ public final class ModbusServer extends Thread {
         int count = u16(pdu, 3);
         if (count < 1 || count > 125) throw new ModbusException(3);
 
-        ReadSnapshot snapshot = new ReadSnapshot();
+        ReadSnapshot snapshot = new ReadSnapshot(address + count > 186);
         byte[] result = new byte[2 + count * 2];
         result[0] = (byte)fc;
         result[1] = (byte)(count * 2);
@@ -259,6 +259,23 @@ public final class ModbusServer extends Thread {
         if (address >= EVCC_AC_PHASE_CURRENT_FIRST_REGISTER
                 && address < EVCC_AC_PHASE_CURRENT_FIRST_REGISTER + 3) {
             return equivalentPhaseCurrentDeciA(snapshot.liveAcPowerKw);
+        }
+        // The entire telemetry block (126..233) fits in a single FC03/04 read.
+        if (address == 186) return 1;
+        if (address >= 187 && address <= 193) {
+            String id = snapshot.dcAccess == null ? null : snapshot.dcAccess.evccId;
+            return address == 187 ? identifierLength(id) : identifierWord(id, address - 188);
+        }
+        if (address >= 194 && address <= 233) {
+            int offset = (address - 194) % 20;
+            SessionAccess.Entry e = address < 214 ? snapshot.dcAccess : snapshot.acAccess;
+            if (e == null) return 0;
+            if (offset == 0) return e.method;
+            if (offset == 1) return e.tx >>> 16;
+            if (offset == 2) return e.tx & 0xffff;
+            String tag = e.idTag;
+            if (tag == null || tag.length() > 32 || !tag.matches("[ -~]+")) return 0;
+            return offset == 3 ? identifierLength(tag) : identifierWord(tag, offset - 4);
         }
         switch (address) {
             case 0: return snapshot.stationPowerKw;
@@ -681,7 +698,8 @@ public final class ModbusServer extends Thread {
         final ChargingLimitCoordinator.Snapshot balancing;
         final int[] balancingRegisters;
 
-        ReadSnapshot() throws Exception {
+        final SessionAccess.Entry dcAccess, acAccess;
+        ReadSnapshot(boolean includeAccess) throws Exception {
             synchronized (station) {
                 for (int connector = 1; connector <= 3; connector++) {
                     power[connector] = clamp(station.powerKw(connector), 0, 65535);
@@ -716,6 +734,8 @@ public final class ModbusServer extends Thread {
                 liveAcPowerKw = clamp(session[3] ? livePowerKw(3) : 0, 0, 65535);
                 dcIdentifier = activeDc == 0 ? "" : safeSessionIdentifier(activeDc);
                 acIdentifier = session[3] ? safeSessionIdentifier(3) : "";
+                dcAccess = includeAccess && activeDc != 0 && session[activeDc] ? accessFor(activeDc) : null;
+                acAccess = includeAccess && session[3] ? accessFor(3) : null;
                 socPct = clamp(dcSoc, 0, 100);
                 chargingSeconds = Math.max(0L, dcSeconds);
                 sessionEnergyWh = Math.max(0L, dcEnergy);
@@ -748,6 +768,11 @@ public final class ModbusServer extends Thread {
             balancingRegisters = uiBalancingBlock(flags, activeDc, liveDcPowerKw,
                 balancing, socPct, chargingSeconds, sessionEnergyWh,
                 liveAcPowerKw, acChargingSeconds, acSessionEnergyWh);
+        }
+
+        private SessionAccess.Entry accessFor(int connector) {
+            try { return station.sessionAccess.matched(connector, activeTransaction(satellite(connector))); }
+            catch (Exception unavailable) { return null; }
         }
 
         private boolean safeSessionActive(int connector) {

@@ -225,6 +225,9 @@ public final class OcppBridgeClient extends Thread implements Ocpp15BridgeServer
             String idTag = fieldString(payload, "idTag", "REMOTE");
             try {
                 station.remoteStart(idTag, connector);
+                if (station instanceof ReflectionQC45) {
+                    ((ReflectionQC45) station).sessionAccess.remoteStart(connector, idTag, System.currentTimeMillis());
+                }
                 sendResult(uid, "{\"status\":\"Accepted\"}");
             } catch (Throwable e) {
                 System.err.println("[QC45] bridge RemoteStart failed: " + e);
