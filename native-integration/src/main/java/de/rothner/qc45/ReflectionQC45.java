@@ -13,6 +13,7 @@ import java.util.Set;
 public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIdentityIo, OcppBridgeClient.Station, Ocpp15BridgeServer.Station, OcppSessionLimit.Station {
     private static final long REMOTE_START_PENDING_GRACE_MS = 60000L;
 
+    final SessionAccess sessionAccess = new SessionAccess();
     private final Class<?> centralClass;
     private final Class<?> configurationClass;
     private final Set<Integer> remoteConnectors = new HashSet<Integer>();

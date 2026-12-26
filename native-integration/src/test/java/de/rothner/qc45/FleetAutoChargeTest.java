@@ -38,6 +38,23 @@ public final class FleetAutoChargeTest {
         void observe() { policy.observe(source, TOKEN, ID); }
     }
 
+    @Test public void accessUsesOnlyFreshObservedVehicleAndConfirmedOwnership() throws Exception {
+        Rig rig = new Rig();
+        assertNull(rig.policy.vehicle());
+        rig.observe();
+        assertEquals(ID, rig.policy.vehicle().evccId);
+        rig.time += 3001;
+        assertNull(rig.policy.vehicle());
+        rig.observe();
+        rig.policy.authorizeCurrent();
+        assertFalse(rig.policy.confirmed(7));
+        rig.policy.transactionStarted(2, TAG, 7, true);
+        assertTrue(rig.policy.confirmed(7));
+        assertFalse(rig.policy.confirmed(8));
+        rig.policy.transactionEnded(7);
+        assertFalse(rig.policy.confirmed(7));
+    }
+
     @Test public void backendAcceptedStartsNativePathWithVehicleTagOnlyOnce() throws Exception {
         Rig rig = new Rig(); rig.observe(); rig.policy.authorizeCurrent();
         assertEquals(1, rig.authorizations); assertEquals(1, rig.starts); assertEquals(TAG, rig.tag);

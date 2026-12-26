@@ -69,6 +69,11 @@ Nur Register **110 und 111** sind beschreibbar. Alle anderen Schreibversuche lie
 | 164–179 | R | aktuelle Type2-RFID-/OCPP-Kennung, 32 ASCII-Bytes, zwei Bytes je Register | ASCII |
 | 180–182 | R | DC L1/L2/L3, dreiphasiges 400-V-Stromäquivalent | 0,1 A |
 | 183–185 | R | Type2 L1/L2/L3, dreiphasiges 400-V-Stromäquivalent | 0,1 A |
+| 186 | R | Version des Blocks zur Freischaltung | 1 |
+| 187–193 | R | Beobachtete CCS-EVCCID, Länge und 6 ASCII-Wörter | 0 oder 12 Zeichen |
+| 194 / 214 | R | Startart DC / AC | 0 unbekannt, 1 lokales Authorize (RFID), 2 OCPP-Fernstart, 3 bestätigtes AutoCharge, 4 OCPP ohne gesicherte Startart |
+| 195–196 / 215–216 | R | Bestätigte OCPP-Transaktionsnummer DC / AC, High Word zuerst | nur bei Startart > 0 |
+| 197–213 / 217–233 | R | Tatsächlich per StartTransaction verwendetes idTag DC / AC | Länge + 16 ASCII-Wörter |
 
 Register 127 verwendet folgende Bits:
 
@@ -139,3 +144,12 @@ demselben Abfragezustand.
 Quellcode: `https://github.com/BugUser0815/QC45/blob/native-integration/native-integration/src/main/java/de/rothner/qc45/ModbusServer.java`
 
 Siehe auch: [EVCC Integration](EVCC-Integration), [Lademonitor UI](Lademonitor-UI).
+
+
+## Freischaltung in der App
+
+Ein FC03-Lesezugriff ab 126 mit 108 Registern liefert Leistung, Sitzung und Kennungen gemeinsam. Pro Wort steht das erste Zeichen im höherwertigen Byte. Führende Nullen gehören zum Token. Die Register 146–179 für evcc bleiben unverändert.
+
+Der neue Block enthält nur bestätigte, zur aktiven nativen Transaktion passende Daten. Eine Startart von 0 liefert keine Kennungen. Eine Sitzung in Ladepause bleibt sichtbar. Ein fremdes, beendetes oder nicht eindeutig zuordenbares StartTransaction-Ergebnis darf keine Kennungen liefern. Für RFID muss ein zeitnahes lokales Authorize mit demselben Token vorliegen. Die globale Fernstartanzeige wird für diese Zuordnung nicht verwendet.
+
+Nur die frische DIN-Beobachtung des CCS-Anschlusses liefert die EVCCID. Ein gleich aussehendes idTag genügt dafür nicht. Bei fehlender Beobachtung, CHAdeMO und Typ 2 bleibt die EVCCID leer. Die Anzeige trifft keine Ladeentscheidung und ändert weder Autorisierung noch Lastmanagement oder Sitzungslimit. Zugriff auf Modbus auf den vorgesehenen Datendienst beschränken. Kennungen nicht in Logs oder Benachrichtigungen übernehmen.

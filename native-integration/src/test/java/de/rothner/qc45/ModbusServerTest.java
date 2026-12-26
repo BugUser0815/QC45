@@ -45,6 +45,71 @@ public final class ModbusServerTest {
         assertArrayEquals(expected, response);
     }
 
+    private static int word(byte[] response, int address) {
+        int start = 2 + 2 * (address - 126);
+        return (response[start] & 255) * 256 + (response[start + 1] & 255);
+    }
+
+    private static String text(byte[] response, int address) throws Exception {
+        return new String(response, 4 + 2 * (address - 126), word(response, address), "US-ASCII");
+    }
+
+    @Test public void appBlockSeparatesCcsVehicleFromTwoAuthorizationsAndClearsAtStop() throws Exception {
+        ReflectionQC45 station = new ReflectionQC45(TestCentral.class, Object.class);
+        ModbusServer server = new ModbusServer(station,
+            new ChargingLimitCoordinator(station, 5, 50, 5, 43), "127.0.0.1", 1502, "", 1);
+        SessionAccess access = station.sessionAccess;
+        TestCentral.ccs.transaction = new Transaction("localDC");
+        TestCentral.ac.transaction = new Transaction("localAC");
+        byte[] request = { 3, 0, 126, 0, 108 };
+        try {
+            access.remoteStart(2, "000Remote", 1000);
+            access.accepted(access.begin(2), 2, 0x1234abcd, "1234", "000Remote", 2000,
+                new FleetAutoCharge.Vehicle("flow1", "020011223344"), false);
+            access.authorized("0004ABC", 2001);
+            access.accepted(access.begin(3), 3, 5, "1234", "0004ABC", 2500, null, false);
+            byte[] r = server.read(3, request);
+            assertEquals(218, r.length);
+            assertEquals(1, word(r, 186));
+            assertEquals("020011223344", text(r, 187));
+            assertEquals(SessionAccess.REMOTE, word(r, 194));
+            assertEquals(0x1234, word(r, 195));
+            assertEquals(0xabcd, word(r, 196));
+            assertEquals("000Remote", text(r, 197));
+            assertEquals(SessionAccess.RFID, word(r, 214));
+            assertEquals("0004ABC", text(r, 217));
+            assertEquals("localAC", text(r, 163));
+            assertEquals("localDC", text(r, 146));
+            access.ended(0x1234abcd);
+            r = server.read(3, request);
+            assertEquals(0, word(r, 187));
+            assertEquals(0, word(r, 194));
+            assertEquals("", text(r, 197));
+            assertEquals("0004ABC", text(r, 217));
+            TestCentral.ac.transaction = null;
+            r = server.read(3, request);
+            for (int i = 187; i <= 233; i++) assertEquals(0, word(r, i));
+        } finally { TestCentral.ccs.transaction = null; TestCentral.ac.transaction = null; }
+    }
+
+    @Test public void noCrossSessionOrUnverifiedIdentityEvenOnDelayedResponses() throws Exception {
+        SessionAccess a = new SessionAccess();
+        long stale = a.begin(2), next = a.begin(2);
+        a.authorized("123", 10);
+        a.accepted(next, 2, 100, "1234", "123", 70000, null, false);
+        a.accepted(stale, 2, 99, "999", "old", 50, null, false);
+        a.ended(99);
+        assertEquals(100, a.current(2).tx);
+        assertEquals(SessionAccess.OCPP, a.current(2).method);
+        assertEquals(null, a.matched(2, null));
+        a.accepted(a.begin(2), 2, 101, "different", "new", 80000, null, false);
+        assertEquals(null, a.matched(2, new Transaction("new")));
+        a.accepted(a.begin(1), 1, 200, "1234", "020011223344", 81000,
+            new FleetAutoCharge.Vehicle("flow", "020011223344"), false);
+        assertEquals(SessionAccess.OCPP, a.current(1).method);
+        assertEquals(null, a.current(1).evccId);
+    }
+
     @Test
     public void type2IdentifierFollowsOnlyTheActiveAcTransactionEvenAtZeroPower() throws Exception {
         ReflectionQC45 station = new ReflectionQC45(TestCentral.class, Object.class);

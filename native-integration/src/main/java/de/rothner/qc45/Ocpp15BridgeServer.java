@@ -66,6 +66,7 @@ public final class Ocpp15BridgeServer {
     private final Set<Integer> endingConnectors = new HashSet<Integer>();
     private volatile FleetAutoCharge autoCharge;
     private OcppSessionLimit sessionLimit;
+    final SessionAccess access;
     private HttpServer server;
     private ExecutorService executor;
 
@@ -94,6 +95,8 @@ public final class Ocpp15BridgeServer {
         this.timeoutMs = timeoutMs;
         this.upstream = upstream;
         this.station = station;
+        access = station instanceof ReflectionQC45
+            ? ((ReflectionQC45)station).sessionAccess : new SessionAccess();
         this.limits = limits;
     }
 
@@ -189,6 +192,8 @@ public final class Ocpp15BridgeServer {
             String idTag = elementText(xml, "idTag").trim();
             if (idTag.length() == 0) throw new IllegalArgumentException("Authorize request has no idTag");
             String result = upstream.call("Authorize", "{" + q("idTag", idTag) + "}", timeoutMs);
+            if ("Accepted".equalsIgnoreCase(nestedIdTagField(result, "status", "Invalid")))
+                access.authorized(idTag, System.currentTimeMillis());
             return soapEnvelope("<authorizeResponse xmlns=\"" + OCPP15_NS + "\">" + idTagInfoXml(result, "Invalid") + "</authorizeResponse>");
         }
         if ("statusNotification".equals(op)) {
@@ -225,6 +230,13 @@ public final class Ocpp15BridgeServer {
             String startedAt = elementText(xml, "timestamp");
             String ts = startedAt.length() == 0 ? utcNow() : startedAt;
             String localId = sessionLimit == null ? null : sessionLimit.identity(connector);
+            if (sessionLimit == null && station instanceof OcppSessionLimit.Station) {
+                try { localId = ((OcppSessionLimit.Station) station).sessionIdentity(connector); }
+                catch (Exception unavailable) { /* require a live OCPP transaction match */ }
+            }
+            long request = access.begin(connector);
+            FleetAutoCharge observer = autoCharge;
+            FleetAutoCharge.Vehicle vehicle = connector == 2 && observer != null ? observer.vehicle() : null;
             String json = "{" + n("connectorId", connector) + "," + q("idTag", idTag) + ","
                 + q("timestamp", ts) + "," + n("meterStart", longText(xml, "meterStart", 0))
                 + optionalNumber(xml, "reservationId") + "}";
@@ -241,6 +253,8 @@ public final class Ocpp15BridgeServer {
                 OcppAuthorization.accepted(result, System.currentTimeMillis()));
             String authorization = nestedIdTagField(result, "status", "Invalid");
             if ("Accepted".equalsIgnoreCase(authorization) && tx >= 0) {
+                access.accepted(request, connector, tx, localId, idTag, received, vehicle,
+                    connector == 2 && policy != null && policy.confirmed(tx));
                 upstream.rememberTransaction(tx, connector);
                 if (sessionLimit != null) sessionLimit.started(connector, tx, startedAt, received, localId);
                 synchronized (statusLock(connector)) {
@@ -266,6 +280,7 @@ public final class Ocpp15BridgeServer {
         }
         if ("stopTransaction".equals(op)) {
             int tx = intText(xml, "transactionId", 0);
+            access.ended(intText(xml, "transactionId", -1));
             if (sessionLimit != null) sessionLimit.ended(intText(xml, "transactionId", -1));
             // EVCSD can post the following Available status on another bridge
             // worker while the upstream StopTransaction call is still waiting.

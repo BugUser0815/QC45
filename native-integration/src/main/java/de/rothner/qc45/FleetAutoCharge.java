@@ -58,6 +58,20 @@ final class FleetAutoCharge {
         current = new Observation(source, token, id, clock.monotonicMillis());
     }
 
+    static final class Vehicle {
+        final String flow, evccId;
+        Vehicle(String flow, String evccId) { this.flow = flow; this.evccId = evccId; }
+    }
+
+    // Only the freshly observed DIN SessionSetupReq identifies the CCS vehicle.
+    synchronized Vehicle vehicle() {
+        return fresh(current) ? new Vehicle(current.token, current.evccId) : null;
+    }
+
+    synchronized boolean confirmed(int transactionId) {
+        return owned != null && owned.confirmed && owned.transactionId == transactionId;
+    }
+
     synchronized void end(Object source, String token) {
         if (current != null && current.source == source && (token == null || current.token.equals(token))) current = null;
     }
