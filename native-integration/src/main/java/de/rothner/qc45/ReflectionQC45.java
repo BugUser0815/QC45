@@ -672,36 +672,58 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
     }
 
     public void remoteStop(int connector) throws Exception {
-        abortSession(connector, -1, null);
+        abortSession(connector, -1, null, 0L);
     }
 
-    public void stopExpiredSession(int connector, int transactionId, String localId) throws Exception {
+    public void stopExpiredSession(int connector, int transactionId, String localId, long startedAt) throws Exception {
         if (transactionId < 0) throw new IllegalArgumentException("Invalid timed stop transaction");
-        abortSession(connector, transactionId, localId);
+        abortSession(connector, transactionId, localId, startedAt);
     }
 
     // Only the native session observed at start or a matching live OCPP ID
     // can authorize an automatic stop. A connector mapping alone can be stale.
     static String timedStopTarget(Object tx, int transactionId, String localId) throws Exception {
+        return timedStopTarget(tx, transactionId, localId, 0L);
+    }
+
+    static String timedStopTarget(Object tx, int transactionId, String localId, long startedAt) throws Exception {
         String identity = transactionIdentity(tx);
         if (identity == null || transactionId < 0) return null;
-        if (localId != null && !localId.equals(identity)) return null;
+        // EVCSD replaces the provisional uniqueId with the decimal OCPP ID
+        // after StartTransaction. The matching start instant and report flag
+        // distinguish that change from a new car on the very same connector.
+        String expected = String.valueOf(transactionId);
+        boolean reported = false;
+        if (startedAt > 0 && expected.equals(identity)) {
+            Method flag = findMethod(tx.getClass(), "getStartReported");
+            if (flag != null) {
+                Method start = findMethod(tx.getClass(), "getStartTime");
+                Object time = start == null ? null : start.invoke(tx);
+                if (!"1".equals(String.valueOf(flag.invoke(tx)))
+                        || !(time instanceof java.util.Calendar)
+                        || ((java.util.Calendar)time).getTimeInMillis() != startedAt) return null;
+                reported = true;
+            }
+        }
+        if (!reported && localId != null && !localId.equals(identity)) return null;
+        boolean backendMatched = false;
         String[] names = {"getCentralSystemTransactionId", "getNmsTransactionId"};
         for (String name : names) {
             Method method = findMethod(tx.getClass(), name);
             if (method == null) continue;
             Object value = method.invoke(tx);
             if (value == null || "-1".equals(value.toString().trim())) continue;
-            return String.valueOf(transactionId).equals(value.toString().trim()) ? identity : null;
+            if (!expected.equals(value.toString().trim())) return null;
+            backendMatched = true;
         }
-        if (localId != null) return identity;
+        if (reported || backendMatched || localId != null) return identity;
         Method fallback = findMethod(tx.getClass(), "getTransactionId");
         if (fallback == null) return null;
         String live = String.valueOf(fallback.invoke(tx)).trim();
         return String.valueOf(transactionId).equals(live) ? identity : null;
     }
 
-    private void abortSession(int connector, int transactionId, String localId) throws Exception {
+    private void abortSession(int connector, int transactionId, String localId, long startedAt) throws Exception {
         if (connector < 1 || connector > 3) throw new IllegalArgumentException("connector must be 1..3");
         Object cm = central();
         Object target = satellite(connector);
@@ -712,7 +734,7 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
         String transactionUniqueId = "";
         Object tx = target.getClass().getMethod("getActiveTransaction").invoke(target);
         if (transactionId >= 0) {
-            transactionUniqueId = timedStopTarget(tx, transactionId, localId);
+            transactionUniqueId = timedStopTarget(tx, transactionId, localId, startedAt);
             if (transactionUniqueId == null) {
                 throw new IllegalStateException("Live transaction does not match the expired session");
             }

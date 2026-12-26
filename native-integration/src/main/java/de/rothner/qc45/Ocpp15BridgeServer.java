@@ -253,10 +253,11 @@ public final class Ocpp15BridgeServer {
                 OcppAuthorization.accepted(result, System.currentTimeMillis()));
             String authorization = nestedIdTagField(result, "status", "Invalid");
             if ("Accepted".equalsIgnoreCase(authorization) && tx >= 0) {
-                access.accepted(request, connector, tx, localId, idTag, received, vehicle,
+                long start = OcppSessionLimit.startTime(startedAt, received);
+                access.accepted(request, connector, tx, localId, idTag, received, start, vehicle,
                     connector == 2 && policy != null && policy.confirmed(tx));
                 upstream.rememberTransaction(tx, connector);
-                if (sessionLimit != null) sessionLimit.started(connector, tx, startedAt, received, localId);
+                if (sessionLimit != null) sessionLimit.started(connector, tx, start, localId);
                 synchronized (statusLock(connector)) {
                     synchronized (activeTransactions) {
                         activeTransactions.put(Integer.valueOf(tx), Integer.valueOf(connector));

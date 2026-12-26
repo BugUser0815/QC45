@@ -211,7 +211,7 @@ public final class Ocpp15StopStatusTest {
     private static final class FakeStation implements Ocpp15BridgeServer.Station, ChargingLimitIo, OcppSessionLimit.Station {
         String request;
         public String sessionIdentity(int c) { return "local-" + c; }
-        public void stopExpiredSession(int c, int tx, String id) { request = c + ":" + tx + ":" + id; }
+        public void stopExpiredSession(int c, int tx, String id, long startedAt) { request = c + ":" + tx + ":" + id; }
         volatile boolean active;
         volatile int power;
         public int powerKw(int connector) { return power; }

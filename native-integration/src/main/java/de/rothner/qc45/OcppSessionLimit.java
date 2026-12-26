@@ -15,7 +15,7 @@ import javax.xml.datatype.XMLGregorianCalendar;
 final class OcppSessionLimit extends Thread {
     interface Station {
         String sessionIdentity(int connector) throws Exception;
-        void stopExpiredSession(int connector, int transactionId, String localId) throws Exception;
+        void stopExpiredSession(int connector, int transactionId, String localId, long startedAt) throws Exception;
     }
 
     private static final long FOUR_HOURS = 14400000L;
@@ -79,10 +79,13 @@ final class OcppSessionLimit extends Thread {
         return received;
     }
 
-    synchronized void started(int connector, int tx, String timestamp, long received, String localId) {
+    void started(int connector, int tx, String timestamp, long received, String localId) {
+        started(connector, tx, startTime(timestamp, received), localId);
+    }
+
+    synchronized void started(int connector, int tx, long start, String localId) {
         if (connector < 1 || connector > 3 || tx < 0) return;
         Session old = sessions[connector];
-        long start = startTime(timestamp, received);
         if (old != null) {
             // A duplicate or delayed SOAP response must not move a newer deadline.
             if (old.tx == tx || start < old.start) return;
@@ -132,7 +135,7 @@ final class OcppSessionLimit extends Thread {
             // Native abort can cause an immediate SOAP callback. Do not hold
             // the session lock while EVCSD rechecks and stops this transaction.
             try {
-                station.stopExpiredSession(c, s.tx, s.localId);
+                station.stopExpiredSession(c, s.tx, s.localId, s.start);
                 System.out.println("[QC45] Four-hour stop requested on connector " + c);
             } catch (Exception e) {
                 System.err.println("[QC45] Four-hour stop unconfirmed on connector " + c + ": " + e);
