@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# Old Pi installations source this file from the new checkout but would
+# otherwise issue a blind /sbin/reboot after replacing the JAR.
+if [[ -n ${project_dir:-} && -n ${QC45_REMOTE_JAR:-} ]] && ! declare -F guarded_restart >/dev/null; then
+    echo "Update the Pi integration deployer first (install.sh). No files changed on QC45." >&2
+    exit 2
+fi
 # Sourced by the deployer; uses its SSH settings and exact readiness checker.
 wait_for_integration() {
     local expected_sha256=$1

@@ -167,7 +167,34 @@ public final class Ocpp15BridgeServer {
         }
     }
 
+    volatile RestartGuard restartGuard;
+
+    boolean idleForRestart() {
+        synchronized (activeTransactions) { if (!activeTransactions.isEmpty()) return false; }
+        if (access.authPending(System.currentTimeMillis())) return false;
+        synchronized (lastNativeStatus) {
+            for (String status : lastNativeStatus.values()) {
+                if (!"Available".equalsIgnoreCase(status) && !"Faulted".equalsIgnoreCase(status)
+                        && !"Unavailable".equalsIgnoreCase(status)) return false;
+            }
+        }
+        return true;
+    }
+
     private String dispatch(String op, String xml) throws Exception {
+        RestartGuard guard = restartGuard;
+        boolean start = "authorize".equals(op) || "startTransaction".equals(op);
+        if (!start || guard == null) return handleOperation(op, xml);
+        if (!guard.beginStart()) {
+            String id = "startTransaction".equals(op) ? "<transactionId>-1</transactionId>" : "";
+            return soapEnvelope("<" + op + "Response xmlns=\"" + OCPP15_NS + "\">" + id
+                + "<idTagInfo><status>Invalid</status></idTagInfo></" + op + "Response>");
+        }
+        try { return handleOperation(op, xml); }
+        finally { guard.endStart(); }
+    }
+
+    private String handleOperation(String op, String xml) throws Exception {
         if ("bootNotification".equals(op)) {
             String vendor = first(xml, "chargePointVendor", "chargePointManufacturer", "vendor");
             if (vendor.length() == 0) vendor = "EFACEC";

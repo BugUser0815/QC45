@@ -19,6 +19,7 @@ public final class EvcsdLagMonitor extends Thread {
     private final int restartConsecutive;
     private final long idleStableMs;
     private final String restartCommand;
+    volatile RestartGuard restartGuard;
 
     private volatile boolean running = true;
     private volatile Executor executor;
@@ -141,7 +142,7 @@ public final class EvcsdLagMonitor extends Thread {
 
     private void checkIdleAndRestart() {
         try {
-            if (anyChargingOrTransactionActive()) {
+            if (restartGuard == null || restartGuard.ready() == null) {
                 if (idleSince != 0L) {
                     System.out.println("[QC45] EVCSD AUTO-REBOOT idle timer reset: charging/session active");
                 }
@@ -164,59 +165,17 @@ public final class EvcsdLagMonitor extends Thread {
         }
     }
 
-    private boolean anyChargingOrTransactionActive() throws Exception {
-        Class<?> centralClass = Class.forName("pt.efacec.es.mobie.agent.statemachines.CentralModule");
-        Object cm = centralClass.getMethod("getCurrentModule").invoke(null);
-        if (cm == null) return true;
-
-        Object satellitesValue = centralClass.getMethod("getSatellites").invoke(cm);
-        if (!(satellitesValue instanceof Object[])) return true;
-        Object[] satellites = (Object[]) satellitesValue;
-        for (int i = 0; i < satellites.length; i++) {
-            Object sat = satellites[i];
-            if (sat == null) continue;
-
-            try {
-                Object tx = sat.getClass().getMethod("getActiveTransaction").invoke(sat);
-                if (tx != null) return true;
-            } catch (NoSuchMethodException e) {
-                return true;
-            }
-
-            try {
-                Object p = sat.getClass().getMethod("getCurrentPower").invoke(sat);
-                if (p instanceof Number && ((Number)p).intValue() > 0) return true;
-            } catch (NoSuchMethodException e) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private void performRestart() throws Exception {
-        if (restartCommand.length() == 0) {
-            throw new IllegalStateException("reboot command is empty");
-        }
-
-        System.err.println("[QC45] EVCSD AUTO-REBOOT executing after lag=" + lastSevereLagMs
-            + "ms and stable idle; command=" + restartCommand);
-        System.err.flush();
-        System.out.flush();
-
-        Process process = Runtime.getRuntime().exec(new String[] { "/bin/sh", "-c", restartCommand });
-        int rc = process.waitFor();
-        if (rc != 0) {
-            severeLagCount = 0;
+        if (!"sudo -n /sbin/reboot".equals(restartCommand)) {
             restartPending = false;
-            idleSince = 0L;
-            throw new IllegalStateException("reboot command failed with exit code " + rc);
+            throw new IllegalStateException("Unsupported watchdog command");
         }
-
-        // A successful reboot request should terminate the complete Linux system.
-        // Do not System.exit() here: if shutdown takes a few seconds, EVCSD keeps
-        // running until the kernel actually tears the system down.
-        System.err.println("[QC45] EVCSD AUTO-REBOOT accepted by OS; waiting for system shutdown");
-        System.err.flush();
+        RestartGuard guard = restartGuard;
+        if (!guard.request(RestartGuard.Target.STATION, guard.ready(), null)) {
+            idleSince = 0L;
+            return;
+        }
+        System.err.println("[QC45] EVCSD AUTO-REBOOT accepted by OS");
         running = false;
     }
 

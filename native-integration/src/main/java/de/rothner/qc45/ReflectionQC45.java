@@ -642,7 +642,48 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
         return null;
     }
 
+    volatile RestartGuard restartGuard;
+
+    // Unlike diagnostic fallbacks, a restart requires positive evidence from
+    // all three satellites. Never clamp a negative reading or ignore an error.
+    boolean idleForRestart() throws Exception {
+        Object cm = central();
+        if (!Boolean.FALSE.equals(centralClass.getMethod("isRemoteStarted").invoke(cm))
+                || !idleStatus(centralClass.getMethod("getStatus").invoke(cm))) return false;
+        Object[] modules = (Object[]) centralClass.getMethod("getSatellites").invoke(cm);
+        if (modules == null || modules.length != 3) return false;
+        int seen = 0;
+        for (Object sat : modules) {
+            if (sat == null) return false;
+            Class<?> type = sat.getClass();
+            int id = ((Integer) type.getMethod("getSatelliteId").invoke(sat)).intValue();
+            if (id < 1 || id > 3 || (seen & (1 << id)) != 0) return false;
+            seen |= 1 << id;
+            if (isRemoteSession(id) || sessionAccess.current(id) != null
+                    || !idleStatus(type.getMethod("retrieveNormalStatus").invoke(sat))
+                    || !Boolean.FALSE.equals(type.getMethod("isWaitingForCharge").invoke(sat))
+                    || !Integer.valueOf(0).equals(type.getMethod("getCurrentPower").invoke(sat))
+                    || type.getMethod("getActiveTransaction").invoke(sat) != null) return false;
+            Object user = type.getMethod("getSessionUser").invoke(sat);
+            if (user != null && !"".equals(user)) return false;
+        }
+        return seen == 14 && central() == cm && !remoteStarted();
+    }
+
+    private static boolean idleStatus(Object status) throws Exception {
+        if (status == null) return false;
+        Object value = status.getClass().getField("functional").get(status);
+        return value instanceof Enum<?> && "IDLE".equals(((Enum<?>) value).name());
+    }
+
     public void remoteStart(String idTag, int connector) throws Exception {
+        RestartGuard guard = restartGuard;
+        if (guard != null && !guard.beginStart()) throw new IllegalStateException("Restart in progress");
+        try { startNative(idTag, connector); }
+        finally { if (guard != null) guard.endStart(); }
+    }
+
+    private void startNative(String idTag, int connector) throws Exception {
         if (idTag == null || idTag.trim().length() == 0) throw new IllegalArgumentException("missing idTag");
         if (connector < 1 || connector > 3) throw new IllegalArgumentException("connector must be 1..3");
         idTag = idTag.trim();

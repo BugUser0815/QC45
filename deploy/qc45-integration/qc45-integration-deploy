@@ -130,6 +130,22 @@ git -C "$repo_dir" archive --format=tar "$commit_sha" native-integration \
 project_dir="$work_dir/native-integration"
 output_jar="$project_dir/target/qc45-integration-0.1.0.jar"
 health_check="$work_dir/deploy/qc45-integration/qc45-integration-health-check"
+restart_epoch() {
+    local output token
+    output=$(ssh "${ssh_args[@]}" "$QC45_SSH_TARGET" '/usr/local/sbin/qc45-restart status') || return 1
+    token=$(printf '%s\n' "$output" | sed -n 's/^epoch=//p')
+    [[ $token =~ ^[0-9a-f]{32}$ ]] || return 1
+    printf '%s\n' "$token"
+}
+
+guarded_restart() {
+    local status=0
+    [[ $1 =~ ^[0-9a-f]{32}$ ]] || return 1
+    ssh "${ssh_args[@]}" "$QC45_SSH_TARGET" "/usr/local/sbin/qc45-restart STATION $1" || status=$?
+    # SSH may disappear on shutdown. Always verify an actual boot change.
+    [[ $status == 0 || $status == 255 ]]
+}
+
 # Use readiness helpers from the same source snapshot as the candidate JAR.
 source "$work_dir/deploy/qc45-integration/qc45-integration-wait"
 
@@ -216,12 +232,10 @@ wait_for_ssh_up() {
     return 1
 }
 
-schedule_remote_reboot() {
-    ssh "${ssh_args[@]}" "$QC45_SSH_TARGET" \
-        "nohup sh -c 'sleep 2; sync; /sbin/reboot' >/dev/null 2>&1 </dev/null &"
-}
+if [[ ${QC45_STAGE_ONLY:-0} != 1 ]]; then
+    epoch=$(restart_epoch) || { echo "No idle grant. Deployment refused." >&2; exit 1; }
+fi
 
-jar_sha256=$(sha256sum "$output_jar" | awk '{print $1}')
 remote_dir=${QC45_REMOTE_JAR%/*}
 remote_name=${QC45_REMOTE_JAR##*/}
 remote_staged="${remote_dir}/.${remote_name}.new-${commit_sha:0:12}"
@@ -229,6 +243,14 @@ remote_staged="${remote_dir}/.${remote_name}.new-${commit_sha:0:12}"
 echo "Uploading integration JAR ${jar_sha256}..."
 scp "${scp_args[@]}" "$output_jar" "${QC45_SSH_TARGET}:${remote_staged}"
 
+if [[ ${QC45_STAGE_ONLY:-0} == 1 ]]; then
+    # Provisioning a station without the guard is a supervised maintenance step.
+    ssh "${ssh_args[@]}" "$QC45_SSH_TARGET" "sha256sum '$remote_staged'" | grep -F "$jar_sha256 "
+    echo "Staged only at $remote_staged. No activation or restart requested."
+    exit 0
+fi
+
+[[ $(restart_epoch) == "$epoch" ]] || { echo "Idle grant changed. No activation." >&2; exit 1; }
 boot_id_before=$(ssh "${ssh_args[@]}" "$QC45_SSH_TARGET" 'cat /proc/sys/kernel/random/boot_id')
 remote_command=$(printf 'bash -s -- %q %q %q %q %q' \
     "$QC45_REMOTE_JAR" "$remote_staged" "$jar_sha256" "$QC45_REMOTE_WEB_XML" "$QC45_REMOTE_HEALTH")
@@ -273,7 +295,7 @@ if [[ -s "$active_jar" ]]; then
 fi
 
 mv -f "$staged_jar" "$active_jar"
-rm -f -- "$health_file"
+# Keep the running integration health record until verified shutdown.
 
 printf 'BACKUP_JAR=%s\n' "$backup_jar"
 printf 'BACKUP_SHA256=%s\n' "$backup_sha256"
@@ -286,7 +308,10 @@ backup_jar=$(printf '%s\n' "$remote_output" | awk -F= '/^BACKUP_JAR=/{print subs
 backup_sha256=$(printf '%s\n' "$remote_output" | awk -F= '/^BACKUP_SHA256=/{print substr($0, index($0, "=") + 1); exit}')
 backup_health_mode=$(printf '%s\n' "$remote_output" | awk -F= '/^BACKUP_HEALTH_MODE=/{print substr($0, index($0, "=") + 1); exit}')
 
-schedule_remote_reboot
+guarded_restart "$epoch" || {
+    echo "Restart refused or unconfirmed. Verify the installed JAR before retrying." >&2
+    exit 1
+}
 
 echo "Waiting for the QC45 to shut down..."
 if ! wait_for_ssh_down; then
@@ -340,15 +365,18 @@ fi
 
 cp -p "$backup_jar" "${active_jar}.rollback"
 mv -f "${active_jar}.rollback" "$active_jar"
-rm -f -- "$health_file"
+# Keep the running integration health record until verified shutdown.
 ROLLBACK_SCRIPT
 
-    schedule_remote_reboot
-    wait_for_ssh_down || true
+    rollback_epoch=$(restart_epoch) || { echo "Rollback staged. Manual maintenance required." >&2; exit 1; }
+    guarded_restart "$rollback_epoch"
+    wait_for_ssh_down || { echo "Rollback shutdown unconfirmed" >&2; exit 1; }
     if ! wait_for_ssh_up; then
         echo "QC45 did not return after rollback reboot" >&2
         exit 1
     fi
+    rollback_boot=$(ssh "${ssh_args[@]}" "$QC45_SSH_TARGET" 'cat /proc/sys/kernel/random/boot_id')
+    [[ -n $rollback_boot && $rollback_boot != "$boot_id_after" ]] || exit 1
     if ! wait_for_integration "$backup_sha256" "$backup_health_mode"; then
         echo "Rollback JAR was restored, but EVCSD/integration is still unhealthy" >&2
         exit 1
