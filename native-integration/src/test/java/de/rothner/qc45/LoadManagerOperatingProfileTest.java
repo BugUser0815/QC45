@@ -1,12 +1,16 @@
 package de.rothner.qc45;
 
+import java.io.InputStream;
 import java.util.Calendar;
+import java.util.Properties;
 import java.util.TimeZone;
 
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 public final class LoadManagerOperatingProfileTest {
@@ -97,6 +101,89 @@ public final class LoadManagerOperatingProfileTest {
             daytime, 49.0d, 50.0d, 1.5d, 45.0d), 0.000001d);
         assertEquals(49.0d, LoadManager.phaseTargetA(
             evening, 49.0d, 50.0d, 1.5d, 45.0d), 0.000001d);
+    }
+
+    @Test
+    public void dateRangeCoversBothBerlinDatesAndDoesNotRepeat() {
+        FullPowerPeriod period = period("2026-12-28", "2027-01-06");
+        long start = utcTime(2026, Calendar.DECEMBER, 27, 23, 0, 0);
+        long end = utcTime(2027, Calendar.JANUARY, 6, 23, 0, 0);
+        assertFalse(period.contains(start - 1L));
+        for (long now = start; now < end; now += 60000L) {
+            assertTrue(period.contains(now));
+            assertEquals(34.0d, target(now, period), 0.000001d);
+        }
+        assertTrue(period.contains(end - 1L));
+        assertFalse(period.contains(end));
+        assertFalse(period.contains(localTime(2027, Calendar.DECEMBER, 28, 12, 0)));
+        assertFalse(period.contains(localTime(2028, Calendar.JANUARY, 6, 12, 0)));
+        assertEquals(25.0d, target(localTime(2026, Calendar.DECEMBER, 25, 12, 0), period), 0.000001d);
+        assertEquals(34.0d, target(localTime(2027, Calendar.JANUARY, 7, 6, 29), period), 0.000001d);
+        assertEquals(25.0d, target(localTime(2027, Calendar.JANUARY, 7, 6, 30), period), 0.000001d);
+    }
+
+    @Test
+    public void singleDaysUseLocalMidnightAcrossClockChanges() {
+        FullPowerPeriod spring = period("2027-03-28", "2027-03-28");
+        long springStart = utcTime(2027, Calendar.MARCH, 27, 23, 0, 0);
+        assertTrue(spring.contains(springStart));
+        assertTrue(spring.contains(springStart + 23 * 3600000L - 1));
+        assertFalse(spring.contains(springStart + 23 * 3600000L));
+        FullPowerPeriod fall = period("2027-10-31", "2027-10-31");
+        long fallStart = utcTime(2027, Calendar.OCTOBER, 30, 22, 0, 0);
+        assertTrue(fall.contains(fallStart));
+        assertTrue(fall.contains(fallStart + 25 * 3600000L - 1));
+        assertFalse(fall.contains(fallStart + 25 * 3600000L));
+    }
+
+    @Test
+    public void absentStationKeysUseOnlyTheBundledPeriod() throws Exception {
+        Properties defaults = new Properties();
+        try (InputStream in = FullPowerPeriod.class.getResourceAsStream("loadmanager-period.properties")) {
+            assertNotNull(in);
+            defaults.load(in);
+        }
+        String from = defaults.getProperty("loadmanager.fullPowerFrom").trim();
+        String until = defaults.getProperty("loadmanager.fullPowerUntil").trim();
+        FullPowerPeriod configured = FullPowerPeriod.load(new Properties());
+        if (from.isEmpty() && until.isEmpty()) assertSame(FullPowerPeriod.NONE, configured);
+        else assertEquals(from + ".." + until, configured.toString());
+    }
+
+    @Test
+    public void localDatesAreAnAtomicOverrideEvenWhenInvalidOrDisabled() {
+        assertSame(FullPowerPeriod.NONE, FullPowerPeriod.parse(new Properties()));
+        assertSame(FullPowerPeriod.NONE, period("", " "));
+        assertSame(FullPowerPeriod.NONE, period(null, "2027-12-31"));
+        assertSame(FullPowerPeriod.NONE, period("2026-01-01", null));
+        assertSame(FullPowerPeriod.NONE, period("2027-02-29", "2027-03-01"));
+        assertSame(FullPowerPeriod.NONE, period("2027-02-01", "2027-02-30"));
+        assertSame(FullPowerPeriod.NONE, period("2027-01-03", "2027-01-02"));
+        assertSame(FullPowerPeriod.NONE, period("2027-1-01", "2027-01-02"));
+        assertSame(FullPowerPeriod.NONE, period("2027-01-01", "2027-01-02-extra"));
+        FullPowerPeriod leapDay = period(" 2028-02-29 ", "2028-02-29");
+        assertTrue(leapDay.contains(localTime(2028, Calendar.FEBRUARY, 29, 12, 0)));
+        assertFalse(leapDay.contains(localTime(2026, Calendar.DECEMBER, 28, 12, 0)));
+    }
+
+    @Test
+    public void periodRemovesOnlyTheDaytimeReduction() {
+        long now = localTime(2027, Calendar.JANUARY, 6, 12, 0);
+        assertEquals(23.0d, LoadManager.phaseTargetA(now, 23, 35, 1.5, 20, true), 0.000001d);
+        assertEquals(30.0d, LoadManager.phaseTargetA(now, 34, 30, 1.5, 25, true), 0.000001d);
+        assertEquals(49.0d, LoadManager.phaseTargetA(now, 49, 50, 1.5, 42, true), 0.000001d);
+        assertEquals(42.0d, LoadManager.phaseTargetA(now, 49, 50, 1.5, 42, false), 0.000001d);
+    }
+
+    private static double target(long now, FullPowerPeriod period) {
+        return LoadManager.phaseTargetA(now, 34, 35, 1.5, 25, period.contains(now));
+    }
+
+    private static FullPowerPeriod period(String from, String until) {
+        Properties p = new Properties();
+        if (from != null) p.setProperty("loadmanager.fullPowerFrom", from);
+        if (until != null) p.setProperty("loadmanager.fullPowerUntil", until);
+        return FullPowerPeriod.load(p);
     }
 
     private static long localTime(int year, int month, int day, int hour, int minute) {

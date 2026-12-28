@@ -126,6 +126,11 @@ loadmanager.targetA=34.0
 loadmanager.gridLimitA=35.0
 # Mo-Fr 06:30-18:00 Europe/Berlin. Both weekend days use the off-hours target.
 loadmanager.daytimeTargetA=25.0
+# Optional date range for the off-hours target (both days inclusive, Europe/Berlin).
+# If neither key is set, the JAR supplies the range from loadmanager-period.properties.
+# Set both keys to empty values to disable it locally. Read at integration startup.
+#loadmanager.fullPowerFrom=2026-12-28
+#loadmanager.fullPowerUntil=2027-01-06
 # Hold band, bounded to 5% of the active target; not subtracted from targetA.
 loadmanager.hysteresisA=1.5
 loadmanager.minDcKw=5

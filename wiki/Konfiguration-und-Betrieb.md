@@ -131,6 +131,35 @@ Er wird nicht zusätzlich vom Sollwert abgezogen und schafft keine Reserve
 für neue Erhöhungen. Ausstehende DC-Leistung wird weiterhin reserviert;
 weitere Erhöhungen benötigen zwei bestätigende Leistungsmessungen.
 
+### Zeitraum mit Wochenendprofil
+
+Für CCS und CHAdeMO lässt sich die Tagesabsenkung einmalig aussetzen.
+Beide Daten gelten einschließlich des ganzen Tages in `Europe/Berlin`.
+
+```properties
+loadmanager.fullPowerFrom=2026-12-28
+loadmanager.fullPowerUntil=2027-01-06
+```
+
+In diesem Beispiel endet die Ausnahme am 7. Januar 2027 um 00:00 Uhr.
+Das reguläre Tagesziel gilt an diesem Donnerstag ab 06:30 Uhr wieder.
+Die Regelung prüft die Uhrzeit bei jedem Durchlauf, auch während einer
+Ladung. Es gibt keine jährliche Wiederholung. KSEM, SLS, evcc-Freigabe,
+DC-Obergrenze und Typ 2 bleiben unverändert.
+
+Die Integration liest den Zeitraum beim Start. Für Beginn und Ende des
+eingelesenen Zeitraums ist kein weiterer Neustart nötig.
+
+- Ohne lokale Einträge gilt die Datei
+  `native-integration/src/main/resources/de/rothner/qc45/loadmanager-period.properties`
+  aus dem Build. Der Pi übernimmt sie mit dem regulären JAR-Update.
+- Sobald einer der beiden Schlüssel in `qc45-integration.properties` steht,
+  zählt ausschließlich das lokale Paar. Zwei leere Werte schalten die Ausnahme
+  aus. Bei einem fehlenden, ungültigen oder vertauschten Datum bleibt der
+  Wochenplan aktiv und das Log meldet den Eingabefehler.
+- Die Startmeldung zeigt den eingelesenen Zeitraum. Während der Ausnahme
+  steht im Integrationslog neben `phaseTarget` zusätzlich `fullPowerPeriod=active`.
+
 ## GridFailback
 
 ```properties

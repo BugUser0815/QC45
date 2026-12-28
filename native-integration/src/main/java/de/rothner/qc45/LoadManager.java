@@ -16,7 +16,7 @@ public final class LoadManager extends Thread {
     static final double DAYTIME_PHASE_TARGET_A = 25.0d;
     static final int DC_HARD_MAX_KW = 35;
 
-    private static final String OPERATING_TIME_ZONE = "Europe/Berlin";
+    static final String OPERATING_TIME_ZONE = "Europe/Berlin";
     private static final int DAYTIME_OPEN_MINUTE = 6 * 60 + 30;
     private static final int DAYTIME_CLOSE_MINUTE = 18 * 60;
 
@@ -27,6 +27,7 @@ public final class LoadManager extends Thread {
     private final double commandCeilingA;
     private final double hysteresisA;
     private final double daytimeTargetA;
+    private final FullPowerPeriod fullPowerPeriod;
     private final int minDcKw;
     private final int maxDcKw;
     private final int intervalMs;
@@ -41,6 +42,7 @@ public final class LoadManager extends Thread {
     private long lastErrorLog;
     private int lastLoggedTargetKw = -1;
     private double lastLoggedPhaseTargetA = -1.0d;
+    private boolean lastLoggedFullPower;
 
     public LoadManager(ReflectionQC45 station, KsemClient meter,
                        ChargingLimitCoordinator limits,
@@ -83,10 +85,22 @@ public final class LoadManager extends Thread {
                 int minDcKw, int maxDcKw, int minAcKw, int maxAcKw,
                 int rampUpKwPerLoop, int intervalMs,
                 long demandStableMs, int demandReserveKw, double daytimeTargetA) {
+        this(station, meter, limits, targetA, commandCeilingA, hysteresisA,
+            minDcKw, maxDcKw, minAcKw, maxAcKw, rampUpKwPerLoop, intervalMs,
+            demandStableMs, demandReserveKw, daytimeTargetA, FullPowerPeriod.NONE);
+    }
+
+    LoadManager(ChargingSessionIo station, GridCurrentIo meter,
+                ChargingLimitCoordinator limits,
+                double targetA, double commandCeilingA, double hysteresisA,
+                int minDcKw, int maxDcKw, int minAcKw, int maxAcKw,
+                int rampUpKwPerLoop, int intervalMs,
+                long demandStableMs, int demandReserveKw, double daytimeTargetA,
+                FullPowerPeriod fullPowerPeriod) {
         super("QC45-LoadManager");
         setDaemon(true);
-        if (station == null || meter == null || limits == null) {
-            throw new IllegalArgumentException("station, meter and limits are required");
+        if (station == null || meter == null || limits == null || fullPowerPeriod == null) {
+            throw new IllegalArgumentException("station, meter, limits and operating profile are required");
         }
         if (targetA <= 0.0d || commandCeilingA <= 0.0d
                 || hysteresisA < 0.0d || minDcKw <= 0 || minAcKw <= 0
@@ -107,6 +121,7 @@ public final class LoadManager extends Thread {
             throw new IllegalArgumentException("daytime target must fit the configured ceiling");
         }
         this.daytimeTargetA = daytimeTargetA;
+        this.fullPowerPeriod = fullPowerPeriod;
         this.minDcKw = minDcKw;
         this.maxDcKw = Math.min(DC_HARD_MAX_KW, maxDcKw);
         this.intervalMs = intervalMs;
@@ -122,7 +137,8 @@ public final class LoadManager extends Thread {
         System.out.println("[QC45] LoadManager started direct-KSEM DC control daytime="
             + one(daytimeTargetA) + "A Mo-Fr 06:30-18:00 "
             + OPERATING_TIME_ZONE + " offHours=" + one(Math.min(configuredTargetA, commandCeilingA))
-            + "A hardMax=" + maxDcKw + "kW interval=" + intervalMs
+            + "A fullPowerPeriod=" + fullPowerPeriod
+            + " hardMax=" + maxDcKw + "kW interval=" + intervalMs
             + "ms prearm=" + minDcKw + "kW DC rampUp="
             + rampUpKwPerLoop + "kW/loop configuredTarget="
             + one(configuredTargetA) + "A hysteresis=" + one(hysteresisA)
@@ -144,8 +160,9 @@ public final class LoadManager extends Thread {
 
     void runCycle(long now) {
         long cycleStart = System.nanoTime();
+        boolean fullPower = fullPowerPeriod.contains(now);
         double activePhaseTargetA = phaseTargetA(
-            now, configuredTargetA, commandCeilingA, hysteresisA, daytimeTargetA);
+            now, configuredTargetA, commandCeilingA, hysteresisA, daytimeTargetA, fullPower);
         try {
             KsemClient.Currents currents = meter.readCurrents();
             markMeterReadHealthy();
@@ -190,7 +207,7 @@ public final class LoadManager extends Thread {
                     0, 0, idleDcKw, 0, false);
                 releasePreparedMeterBlocks();
                 logTarget(currents, activePhaseTargetA,
-                    physicalIdleDcKw, physicalIdleDcKw, 0, 0, "prearm");
+                    physicalIdleDcKw, physicalIdleDcKw, 0, 0, "prearm", fullPower);
                 previousDcConnector = 0;
                 return;
             }
@@ -233,7 +250,7 @@ public final class LoadManager extends Thread {
             previousActualDcKw = dcEligible ? actualDcKw : -1;
             logTarget(currents, activePhaseTargetA,
                 commandedDcKw, targetDcKw > 0 ? targetDcKw : minDcKw,
-                actualDcKw, confirmedActualDcKw, "active");
+                actualDcKw, confirmedActualDcKw, "active", fullPower);
         } catch (Throwable e) {
             markMeterOrControlFailure(now, e);
         }
@@ -295,9 +312,10 @@ public final class LoadManager extends Thread {
 
     private void logTarget(KsemClient.Currents currents, double phaseTargetA,
                            int releasedDcKw, int targetDcKw,
-                           int actualDcKw, int confirmedDcKw, String mode) {
+                           int actualDcKw, int confirmedDcKw, String mode, boolean fullPower) {
         if (targetDcKw == lastLoggedTargetKw
                 && Math.abs(phaseTargetA - lastLoggedPhaseTargetA) < 0.000001d
+                && fullPower == lastLoggedFullPower
                 && "active".equals(mode)) return;
         System.out.println("[QC45] LoadManager KSEM-direct mode=" + mode
             + " L1=" + one(currents.l1) + "A L2=" + one(currents.l2)
@@ -306,9 +324,10 @@ public final class LoadManager extends Thread {
             + "A releasedDC=" + releasedDcKw + "kW targetDC=" + targetDcKw
             + "kW actualDC=" + actualDcKw + "kW confirmedDC=" + confirmedDcKw
             + "kW pendingDC=" + Math.max(0, targetDcKw - confirmedDcKw)
-            + "kW hardMax=" + maxDcKw + "kW");
+            + "kW hardMax=" + maxDcKw + "kW" + (fullPower ? " fullPowerPeriod=active" : ""));
         lastLoggedTargetKw = targetDcKw;
         lastLoggedPhaseTargetA = phaseTargetA;
+        lastLoggedFullPower = fullPower;
     }
 
     private void sleepLoop() {
@@ -328,7 +347,12 @@ public final class LoadManager extends Thread {
 
     static double phaseTargetA(long epochMillis, double configuredTargetA,
                                double commandCeilingA, double hysteresisA, double daytimeTargetA) {
-        double scheduledTarget = isDaytimeBuffer(epochMillis)
+        return phaseTargetA(epochMillis, configuredTargetA, commandCeilingA, hysteresisA, daytimeTargetA, false);
+    }
+
+    static double phaseTargetA(long epochMillis, double configuredTargetA, double commandCeilingA,
+                               double hysteresisA, double daytimeTargetA, boolean fullPower) {
+        double scheduledTarget = !fullPower && isDaytimeBuffer(epochMillis)
             ? daytimeTargetA : commandCeilingA;
         return Math.min(scheduledTarget, Integration.conservativeLoadManagerTargetA(
             configuredTargetA, commandCeilingA, hysteresisA));
