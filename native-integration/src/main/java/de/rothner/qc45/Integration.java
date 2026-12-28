@@ -225,7 +225,8 @@ public final class Integration {
                     station, meter, limits,
                     grid.targetA, grid.ceilingA, grid.hysteresisA,
                     minDcKw, maxDcKw, minAcKw, maxAcKw,
-                    rampKw, intervalMs, demandStableMs, demandReserveKw, grid.daytimeA);
+                    rampKw, intervalMs, demandStableMs, demandReserveKw, grid.daytimeA,
+                    FullPowerPeriod.load(p));
             } else {
                 System.err.println("[QC45] LoadManager disabled: startup safety block remains active; charging stays at 0kW");
             }

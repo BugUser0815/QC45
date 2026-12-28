@@ -1,6 +1,9 @@
 package de.rothner.qc45;
 
 import java.io.IOException;
+import java.util.Calendar;
+import java.util.Properties;
+import java.util.TimeZone;
 
 import org.junit.After;
 import org.junit.Test;
@@ -304,6 +307,37 @@ public final class LoadManagerControlTest {
     }
 
     @Test
+    public void liveDcSessionKeepsEvccAndGridLimitsAndResumesDaytimeWithoutRestart() throws Exception {
+        Properties config = new Properties();
+        config.setProperty("loadmanager.fullPowerFrom", "2027-01-06");
+        config.setProperty("loadmanager.fullPowerUntil", "2027-01-06");
+        Fixture f = new Fixture(5, 25.0d, FullPowerPeriod.load(config));
+        f.station.active[2] = true;
+        f.station.power[2] = 5;
+        f.meter.criticalA = 25.0d;
+        Calendar local = Calendar.getInstance(TimeZone.getTimeZone("Europe/Berlin"));
+        local.clear();
+        local.set(2027, Calendar.JANUARY, 6, 12, 0);
+        long now = local.getTimeInMillis();
+        f.limits.requestDcBudget(7);
+        f.manager.runCycle(now);
+        f.manager.runCycle(now + 1000L);
+        assertEquals(7, f.command());
+        f.limits.setStageCaps(5, 43);
+        f.manager.runCycle(now + 2000L);
+        assertEquals(5, f.command());
+        f.limits.releaseStageCapsAtCurrentTargets();
+        f.manager.runCycle(now + 3000L);
+        assertEquals(7, f.command());
+        local.set(2027, Calendar.JANUARY, 7, 6, 30);
+        f.manager.runCycle(local.getTimeInMillis() - 1L);
+        assertEquals(7, f.command());
+        f.manager.runCycle(local.getTimeInMillis());
+        assertEquals(5, f.command());
+        assertEquals(0, f.station.acWrites);
+    }
+
+    @Test
     public void meterFailureDropsToNotladenAndRequalifiesBeforeRamping() throws Exception {
         Fixture f = new Fixture(5);
         f.station.active[2] = true;
@@ -468,11 +502,15 @@ public final class LoadManagerControlTest {
         }
 
         Fixture(int ramp) throws Exception {
+            this(ramp, 34.0d, FullPowerPeriod.NONE);
+        }
+
+        Fixture(int ramp, double daytimeTargetA, FullPowerPeriod period) throws Exception {
             limits.initializeNotladen();
             limits.setCcsAvailable(true);
             manager = new LoadManager(station, meter, limits,
                 34.0d, 35.0d, 1.5d, 5, 50, 5, 43,
-                ramp, 1000, 5000L, 2, 34.0d);
+                ramp, 1000, 5000L, 2, daytimeTargetA, period);
             for (int i = 0; i < 5; i++) tick(4.0d, 0);
         }
 

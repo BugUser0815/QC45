@@ -14,6 +14,10 @@ Der aktive Sollwert ist das Minimum aus:
 - `loadmanager.targetA`;
 - `commandCeilingA`.
 
+Ein [konfigurierter Zeitraum mit Wochenendprofil](Konfiguration-und-Betrieb#zeitraum-mit-wochenendprofil)
+setzt nur die Tagesabsenkung aus. Der Sollwert bleibt auf den kleineren
+Wert aus `loadmanager.targetA` und `commandCeilingA` begrenzt.
+
 Die Freigabegrenze `commandCeilingA` ist das Minimum aus
 `sls.nominalA`, `loadmanager.gridLimitA` und, bei aktiviertem Failback,
 `failback.reduceA`. Die Hysterese ist ein Haltebereich und wird nicht zusätzlich

@@ -233,6 +233,11 @@ Freigabegrenze ist das Minimum aus `sls.nominalA`, `loadmanager.gridLimitA`
 und bei aktivem Failback dessen Reduktionsschwelle. 34 A Ziel und 1,5 A
 Hysterese ergeben abends ein **34-A-Ziel mit 32,5–35,5-A-Haltebereich**.
 
+Mit `loadmanager.fullPowerFrom` und `loadmanager.fullPowerUntil` lässt sich
+das Wochenendprofil für einen [einmaligen Zeitraum](../wiki/Konfiguration-und-Betrieb.md#zeitraum-mit-wochenendprofil)
+auch werktags nutzen. Die lokale Konfiguration hat Vorrang vor der
+[mitgelieferten Einstellung](src/main/resources/de/rothner/qc45/loadmanager-period.properties).
+
 Der Haltebereich beträgt ±`min(loadmanager.hysteresisA, 5 % des Sollwerts)`
 und verhindert wiederholte 1-kW-Korrekturen durch kleine Messschwankungen.
 Bereits freigegebene, noch nicht abgerufene DC-Leistung wird mit konservativen
