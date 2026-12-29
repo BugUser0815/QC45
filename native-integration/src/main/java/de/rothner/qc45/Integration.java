@@ -226,7 +226,7 @@ public final class Integration {
                     grid.targetA, grid.ceilingA, grid.hysteresisA,
                     minDcKw, maxDcKw, minAcKw, maxAcKw,
                     rampKw, intervalMs, demandStableMs, demandReserveKw, grid.daytimeA,
-                    FullPowerPeriod.load(p));
+                    FullPowerPeriod.load(p), grid.ccsStartMaxKw);
             } else {
                 System.err.println("[QC45] LoadManager disabled: startup safety block remains active; charging stays at 0kW");
             }
@@ -406,6 +406,7 @@ public final class Integration {
     }
 
     static final class GridSettings {
+        final int ccsStartMaxKw;
         final double nominalA, reduceA, tripA, instantA, ceilingA, targetA, hysteresisA, daytimeA;
         final long thermalTimeConstantMs, mildThermalTimeConstantMs;
 
@@ -442,6 +443,8 @@ public final class Integration {
             double configuredDaytime = positiveDecimal(p, "loadmanager.daytimeTargetA",
                 Math.min(25.0d, nominalA));
             daytimeA = Math.min(configuredDaytime, ceilingA);
+            ccsStartMaxKw = rangedInt(p, "loadmanager.ccsStartMaxKw",
+                CcsStartupProbe.MAX_START_KW, CcsStartupProbe.START_KW, CcsStartupProbe.MAX_START_KW);
             if (ceilingA != configuredCeiling || targetA != configuredTarget
                     || daytimeA != configuredDaytime) {
                 System.out.println("[QC45] load-manager configured target=" + configuredTarget

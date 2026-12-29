@@ -1,9 +1,12 @@
 package de.rothner.qc45;
 
-/** One bounded 5 -> 6 kW trial per known CCS transaction. Owned by LoadManager. */
+/** One bounded start allowance per known CCS transaction. Owned by LoadManager. */
 final class CcsStartupProbe {
     static final int START_KW = ChargingLimitCoordinator.NOTLADEN_KW;
     static final int STEP_KW = START_KW + 1;
+    static final int MAX_START_KW = 10;
+    private static final long ZERO_WINDOW_MS = 15000L;
+    private static final long ZERO_RESPONSE_MS = 15000L;
     private static final long START_WINDOW_MS = 60000L;
     private static final long STABLE_MS = 5000L;
     private static final long RESPONSE_MS = 5000L;
@@ -19,12 +22,15 @@ final class CcsStartupProbe {
         final int watts;
         final int seconds;
         final long lowSince;
+        final long lastDrawAt;
 
         Reading(long at, int amps, int volts, int seconds, Reading previous) {
             this.at = at;
             this.amps = amps;
             this.watts = volts * amps;
             this.seconds = seconds;
+            lastDrawAt = amps > 0 ? at
+                : (previous == null || at < previous.at ? 0L : previous.lastDrawAt);
             // Track every valid frame, including brief current drops between
             // KSEM polls. A stale, interrupted or changing load starts over.
             if (watts < 2500 || watts >= 4000) lowSince = 0L;
@@ -38,6 +44,9 @@ final class CcsStartupProbe {
     private String transaction;
     private long opened;
     private boolean used;
+    private boolean powerSeen;
+    private boolean zeroStart;
+    private int trialKw;
     private long lowSince;
     private long lastReading;
     private long trialSince;
@@ -49,6 +58,7 @@ final class CcsStartupProbe {
         transaction = id;
         opened = now;
         used = false;
+        powerSeen = false;
         return true;
     }
 
@@ -59,42 +69,72 @@ final class CcsStartupProbe {
     }
 
     int adjust(long now, boolean eligible, Reading reading, int commandKw, int actualKw,
-               int normalKw, double headroomA) {
+               int normalKw, double headroomA, int startLimitKw, int confirmedKw) {
         boolean trying = trialSince != 0L;
+        if (actualKw > 0 || (reading != null && reading.lastDrawAt >= opened
+                && reading.lastDrawAt != 0L)) powerSeen = true;
         // A normal ramp closes the startup window, even after a later reduction.
         if (!trying && (commandKw > START_KW || normalKw > START_KW)) used = true;
         if (used && !trying) return normalKw;
 
-        // Reserve the entire 6 kW with no credit for the measured low output.
-        // Do not spend the allocator's hysteresis band on an increase.
-        int expectedKw = trying ? STEP_KW : START_KW;
+        // The entire initial command must fit below the current target. Never
+        // use the hold band or assume that a previous vehicle's load is gone.
+        int budgetKw = (int)Math.floor(Math.max(0.0d, headroomA)
+            * KsemDcAllocator.DC_KW_PER_GRID_A);
+        int expectedKw = trying ? trialKw : START_KW;
         if (!eligible || transaction == null || normalKw < expectedKw
                 || commandKw != expectedKw
-                || !(headroomA * KsemDcAllocator.DC_KW_PER_GRID_A >= STEP_KW)
                 || reading == null || reading.at < opened || reading.at > now
                 || now - reading.at > MAX_AGE_MS
-                || reading.at < lastReading || actualKw <= 0 || reading.watts <= 0
+                || reading.at < lastReading
                 || (lastReading != 0L && reading.at - lastReading > MAX_SAMPLE_SPACING_MS)) {
             return cancel(normalKw, "conditions");
         }
 
         if (trying) {
-            if (now < trialSince || now - trialSince >= RESPONSE_MS)
+            if (now < trialSince || now - trialSince >= (zeroStart ? ZERO_RESPONSE_MS : RESPONSE_MS))
                 return cancel(normalKw, "timeout");
-            if (reading.at <= trialSince || reading.at == lastReading) return STEP_KW;
+            // Once current flows only the lower of two native readings,
+            // corroborated by the current V3 frame, can offset pending power.
+            int drawnKw = zeroStart ? Math.min(confirmedKw, reading.watts / 1000) : 0;
+            if (budgetKw < trialKw - drawnKw
+                    || (zeroStart && startLimitKw < trialKw)
+                    || (zeroStart && powerSeen && reading.amps == 0 && actualKw == 0)
+                    || (!zeroStart && (actualKw <= 0 || reading.watts <= 0))) {
+                return cancel(normalKw, "reserve or response");
+            }
+            if (reading.at <= trialSince || reading.at == lastReading) return trialKw;
             lastReading = reading.at;
-            boolean follows = actualKw >= STEP_KW - 1 && actualKw <= STEP_KW + 1
-                && reading.watts >= 5000 && reading.watts <= 7000;
+            boolean follows = actualKw >= trialKw - 1 && actualKw <= trialKw + 1
+                && reading.watts >= (trialKw - 1) * 1000 && reading.watts <= (trialKw + 1) * 1000;
             if (firstResponse && follows) {
                 interrupt();
                 System.out.println("[QC45] CCS startup step confirmed actualW=" + reading.watts);
                 return normalKw;
             }
             firstResponse = follows;
-            return STEP_KW;
+            return trialKw;
         }
 
-        if (now < opened || now - opened >= START_WINDOW_MS
+        // A vehicle can remain at 0 A under the 5 kW pilot. Permit exactly
+        // one step before the first draw, only after the floor has been
+        // applied and with a fresh, fault-free charging frame for this session.
+        int initialKw = Math.min(startLimitKw, budgetKw);
+        if (!powerSeen && actualKw == 0 && reading.amps == 0 && initialKw > START_KW
+                && reading.at > opened
+                && now >= opened && now - opened < ZERO_WINDOW_MS
+                && reading.seconds * 1000L < ZERO_WINDOW_MS) {
+            used = true;
+            zeroStart = true;
+            trialKw = initialKw;
+            trialSince = now;
+            lastReading = reading.at;
+            System.out.println("[QC45] CCS startup step 5->" + trialKw
+                + "kW before flow budgetKw=" + budgetKw + " timeoutMs=" + ZERO_RESPONSE_MS);
+            return trialKw;
+        }
+
+        if (budgetKw < STEP_KW || now < opened || now - opened >= START_WINDOW_MS
                 || reading.seconds * 1000L >= START_WINDOW_MS || reading.lowSince == 0L
                 || actualKw != reading.watts / 1000) {
             interrupt();
@@ -104,6 +144,8 @@ final class CcsStartupProbe {
         lastReading = reading.at;
         if (reading.at - lowSince < STABLE_MS) return normalKw;
         used = true;
+        zeroStart = false;
+        trialKw = STEP_KW;
         trialSince = now;
         System.out.println("[QC45] CCS startup step 5->6kW actualW=" + reading.watts
             + " currentA=" + reading.amps + " timeoutMs=" + RESPONSE_MS);

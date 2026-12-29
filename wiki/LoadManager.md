@@ -64,6 +64,44 @@ freischalten. Eine noch nicht umgesetzte Absenkung erzeugt keinen zusätzlichen
 Headroom. Nach Sitzungswechsel, Messfehler oder Schutzabsenkung wird diese
 Bestätigung neu aufgebaut.
 
+## CCS-Start vor dem ersten Stromfluss
+
+Nach dem ersten Regelschritt mit 5 kW kann die QC45 die Freigabe bei
+0 A einmalig auf 6 bis 10 kW erhöhen. Der Start muss nach lokaler Zeit
+und CCS-Sitzungszähler weniger als 15 Sekunden zurückliegen. Erforderlich
+sind eine bekannte CCS-Transaktion ohne zweiten aktiven DC-Anschluss,
+eine frische evcc-Freigabe, gültige KSEM-Werte und ein neuer, fehlerfreier
+CCS-V3-Status nach Sitzungsbeginn (`0x70`, höchstens 1,5 Sekunden alt).
+Bei einer Sperre oder Schutzabsenkung entfällt der Schritt.
+
+Die gesamte Startfreigabe muss unter den aktiven Phasensollwert passen.
+Die Rechnung verwendet die am höchsten belastete Phase ohne Haltebereich.
+
+```text
+Netzbudget in kW = abrunden(max(0, Sollstrom - max(L1, L2, L3)) × 0,60)
+Startgrenze in kW = min(Netzbudget, evcc, DC-Maximum, 5 + Rampenschritt, ccsStartMaxKw)
+```
+
+Bei 34 A Sollstrom, 5 kW Schrittweite und ausreichender evcc-Freigabe
+gelten mit dem Standardwert `loadmanager.ccsStartMaxKw=10` folgende Beispiele.
+
+| Höchste Phase | Netzbudget | CCS-Freigabe |
+| --- | --- | --- |
+| 14 A | 12 kW | 10 kW |
+| 21 A | 7 kW | 7 kW |
+| 25 A | 5 kW | 5 kW |
+
+Die Regelung prüft die verbleibende Reserve in jedem Zyklus. Sie rechnet
+nur bereits bestätigte Leistung an. Zwei frische Rückmeldungen innerhalb
+von ±1 kW der Vorgabe erlauben die normale Rampe. Bei fehlender Bestätigung
+nach 15 Sekunden, Verlust der Reserve oder Wegfall einer Voraussetzung
+nimmt sie die Freigabe im nächsten Regelzyklus auf höchstens 5 kW zurück.
+Sperren bleiben wirksam. Im Log stehen `CCS startup step 5->…kW before flow`
+und bei Bestätigung oder Rücknahme `confirmed` bzw. `cancelled`.
+
+Pro Transaktion gibt es insgesamt einen Startversuch. Falls der Schritt
+bei 0 A ausblieb, kann die folgende Regel für geringe Leistung greifen.
+
 ## CCS-Start bei geringer Leistung
 
 Bei 362 V und 8 A fließen 2.896 W. Die native Schnittstelle meldet dafür

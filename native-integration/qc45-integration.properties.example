@@ -119,8 +119,8 @@ sls.mildThermalTimeConstantMs=600000
 # battery is empty, the higher KSEM current automatically lowers the DC target.
 # Type2/AC remains operator-fixed and is therefore treated as normal site load.
 # Target, grid limit and hysteresis are active. Demand parameters are legacy.
-# Every authorized CHAdeMO/CCS transaction starts at 5 kW; further increases
-# require two DC catch-up readings and fit the available KSEM headroom.
+# Pre-arm both DC connectors at 5 kW. An identified CCS transaction can
+# take one bounded step before first draw if KSEM and evcc allow it.
 loadmanager.enabled=true
 loadmanager.targetA=34.0
 loadmanager.gridLimitA=35.0
@@ -134,6 +134,8 @@ loadmanager.daytimeTargetA=25.0
 # Hold band, bounded to 5% of the active target; not subtracted from targetA.
 loadmanager.hysteresisA=1.5
 loadmanager.minDcKw=5
+# Whole kW from 5 to 10. Set 5 to disable the step at zero current.
+loadmanager.ccsStartMaxKw=10
 loadmanager.maxDcKw=35
 loadmanager.minAcKw=5
 loadmanager.maxAcKw=43

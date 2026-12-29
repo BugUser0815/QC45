@@ -51,6 +51,30 @@ public final class FileLogTest {
     }
 
     @Test
+    public void eightGenerationsPreserveOrderAndShedOlderBackupsOnLowSpace() throws Exception {
+        assertEquals(80L * 1024 * 1024, FileLog.ROTATE_BYTES * (1 + FileLog.ROTATE_FILES));
+        final long[] space = { 100L * 1024 * 1024 };
+        File file = new File(temporary.getRoot(), "integration.log") {
+            @Override public long getUsableSpace() { return space[0]; }
+        };
+        FileLog.TimestampedOutputStream stream =
+            new FileLog.TimestampedOutputStream(file, 64L, FileLog.ROTATE_FILES);
+        try {
+            for (int i = 0; i < 10; i++) write(stream, "RECORD_" + i + "\n");
+            for (int i = 1; i <= 7; i++)
+                assertTrue(read(new File(file + "." + i)).endsWith("RECORD_" + (9 - i) + "\n"));
+            assertFalse(new File(file + ".8").exists());
+            space[0] = 70L * 1024 * 1024;
+            write(stream, "LOW_SPACE\n");
+            assertTrue(read(new File(file + ".3")).endsWith("RECORD_7\n"));
+            for (int i = 4; i <= 7; i++) assertFalse(new File(file + "." + i).exists());
+            space[0] = 100L * 1024 * 1024;
+            write(stream, "RECOVERED\n");
+            assertTrue(read(new File(file + ".4")).endsWith("RECORD_7\n"));
+        } finally { stream.close(); }
+    }
+
+    @Test
     public void rotatesDuringContinuousWritesAndDeletesOldestGeneration() throws Exception {
         File file = new File(temporary.getRoot(), "integration.log");
         FileLog.TimestampedOutputStream stream = new FileLog.TimestampedOutputStream(file, 256L, 3);
