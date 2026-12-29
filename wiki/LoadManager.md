@@ -67,7 +67,7 @@ Bestätigung neu aufgebaut.
 ## CCS-Start vor dem ersten Stromfluss
 
 Nach dem ersten Regelschritt mit 5 kW kann die QC45 die Freigabe bei
-0 A einmalig auf 6 bis 10 kW erhöhen. Der Start muss nach lokaler Zeit
+0 A in einem Startversuch auf 6 bis 10 kW erhöhen. Der Start muss nach lokaler Zeit
 und CCS-Sitzungszähler weniger als 15 Sekunden zurückliegen. Erforderlich
 sind eine bekannte CCS-Transaktion ohne zweiten aktiven DC-Anschluss,
 eine frische evcc-Freigabe, gültige KSEM-Werte und ein neuer, fehlerfreier
@@ -79,27 +79,33 @@ Die Rechnung verwendet die am höchsten belastete Phase ohne Haltebereich.
 
 ```text
 Netzbudget in kW = abrunden(max(0, Sollstrom - max(L1, L2, L3)) × 0,60)
-Startgrenze in kW = min(Netzbudget, evcc, DC-Maximum, 5 + Rampenschritt, ccsStartMaxKw)
+Startgrenze in kW = min(Netzbudget, evcc, DC-Maximum, ccsStartMaxKw)
+Nächste Vorgabe in kW = min(bisherige Vorgabe + Rampenschritt, Startgrenze)
 ```
 
-Bei 34 A Sollstrom, 5 kW Schrittweite und ausreichender evcc-Freigabe
+Bei 34 A Sollstrom, 1 kW Schrittweite und ausreichender evcc-Freigabe
 gelten mit dem Standardwert `loadmanager.ccsStartMaxKw=10` folgende Beispiele.
 
-| Höchste Phase | Netzbudget | CCS-Freigabe |
+| Höchste Phase | Netzbudget | Freigaben bei weiterhin 0 A |
 | --- | --- | --- |
-| 14 A | 12 kW | 10 kW |
-| 21 A | 7 kW | 7 kW |
+| 14 A | 12 kW | 5 → 6 → 7 → 8 → 9 → 10 kW |
+| 21 A | 7 kW | 5 → 6 → 7 kW |
 | 25 A | 5 kW | 5 kW |
 
+Jede Erhöhung benötigt einen neuen CCS-Messwert nach dem letzten Schritt.
+Die Startgrenze kann während des Versuchs nur sinken. Beim ersten
+Stromfluss endet die Anhebung. Die 15 Sekunden für die Rückmeldung laufen
+ab der ersten Erhöhung und beginnen bei weiteren Schritten nicht erneut.
 Die Regelung prüft die verbleibende Reserve in jedem Zyklus. Sie rechnet
 nur bereits bestätigte Leistung an. Zwei frische Rückmeldungen innerhalb
 von ±1 kW der Vorgabe erlauben die normale Rampe. Bei fehlender Bestätigung
 nach 15 Sekunden, Verlust der Reserve oder Wegfall einer Voraussetzung
 nimmt sie die Freigabe im nächsten Regelzyklus auf höchstens 5 kW zurück.
 Sperren bleiben wirksam. Im Log stehen `CCS startup step 5->…kW before flow`
+für die erste Erhöhung, `CCS startup ramp before flow` für weitere Schritte
 und bei Bestätigung oder Rücknahme `confirmed` bzw. `cancelled`.
 
-Pro Transaktion gibt es insgesamt einen Startversuch. Falls der Schritt
+Pro Transaktion gibt es insgesamt einen Startversuch. Falls die Anhebung
 bei 0 A ausblieb, kann die folgende Regel für geringe Leistung greifen.
 
 ## CCS-Start bei geringer Leistung

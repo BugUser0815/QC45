@@ -47,9 +47,11 @@ final class CcsStartupProbe {
     private boolean powerSeen;
     private boolean zeroStart;
     private int trialKw;
+    private int goalKw;
     private long lowSince;
     private long lastReading;
     private long trialSince;
+    private long lastStepAt;
     private boolean firstResponse;
 
     boolean observeTransaction(String id, long now) {
@@ -64,12 +66,13 @@ final class CcsStartupProbe {
 
     // A communication gap or a cap cancels a trial. Neither can rearm it.
     void interrupt() {
-        lowSince = lastReading = trialSince = 0L;
+        lowSince = lastReading = trialSince = lastStepAt = 0L;
         firstResponse = false;
     }
 
     int adjust(long now, boolean eligible, Reading reading, int commandKw, int actualKw,
-               int normalKw, double headroomA, int startLimitKw, int confirmedKw) {
+               int normalKw, double headroomA, int startLimitKw, int confirmedKw,
+               int rampUpKwPerLoop) {
         boolean trying = trialSince != 0L;
         if (actualKw > 0 || (reading != null && reading.lastDrawAt >= opened
                 && reading.lastDrawAt != 0L)) powerSeen = true;
@@ -91,6 +94,10 @@ final class CcsStartupProbe {
             return cancel(normalKw, "conditions");
         }
 
+        int initialKw = Math.min(startLimitKw, budgetKw);
+        boolean beforeFlow = !powerSeen && actualKw == 0 && reading.amps == 0
+            && now >= opened && now - opened < ZERO_WINDOW_MS
+            && reading.seconds * 1000L < ZERO_WINDOW_MS;
         if (trying) {
             if (now < trialSince || now - trialSince >= (zeroStart ? ZERO_RESPONSE_MS : RESPONSE_MS))
                 return cancel(normalKw, "timeout");
@@ -103,8 +110,18 @@ final class CcsStartupProbe {
                     || (!zeroStart && (actualKw <= 0 || reading.watts <= 0))) {
                 return cancel(normalKw, "reserve or response");
             }
-            if (reading.at <= trialSince || reading.at == lastReading) return trialKw;
+            // The initial budget can only shrink. A smaller configured ramp
+            // spreads this one allowance over several polls at zero current.
+            if (zeroStart && beforeFlow) goalKw = Math.min(goalKw, initialKw);
+            if (reading.at <= lastStepAt || reading.at == lastReading) return trialKw;
             lastReading = reading.at;
+            if (zeroStart && beforeFlow && trialKw < goalKw) {
+                trialKw += Math.min(goalKw - trialKw, rampUpKwPerLoop);
+                lastStepAt = now; // Never extend the original response deadline.
+                System.out.println("[QC45] CCS startup ramp before flow targetKw="
+                    + trialKw + " goalKw=" + goalKw + " budgetKw=" + budgetKw);
+                return trialKw;
+            }
             boolean follows = actualKw >= trialKw - 1 && actualKw <= trialKw + 1
                 && reading.watts >= (trialKw - 1) * 1000 && reading.watts <= (trialKw + 1) * 1000;
             if (firstResponse && follows) {
@@ -117,20 +134,18 @@ final class CcsStartupProbe {
         }
 
         // A vehicle can remain at 0 A under the 5 kW pilot. Permit exactly
-        // one step before the first draw, only after the floor has been
+        // one start attempt before the first draw, only after the floor has been
         // applied and with a fresh, fault-free charging frame for this session.
-        int initialKw = Math.min(startLimitKw, budgetKw);
-        if (!powerSeen && actualKw == 0 && reading.amps == 0 && initialKw > START_KW
-                && reading.at > opened
-                && now >= opened && now - opened < ZERO_WINDOW_MS
-                && reading.seconds * 1000L < ZERO_WINDOW_MS) {
+        if (beforeFlow && initialKw > START_KW && reading.at > opened) {
             used = true;
             zeroStart = true;
-            trialKw = initialKw;
-            trialSince = now;
+            goalKw = initialKw;
+            trialKw = START_KW + Math.min(goalKw - START_KW, rampUpKwPerLoop);
+            trialSince = lastStepAt = now;
             lastReading = reading.at;
             System.out.println("[QC45] CCS startup step 5->" + trialKw
-                + "kW before flow budgetKw=" + budgetKw + " timeoutMs=" + ZERO_RESPONSE_MS);
+                + "kW before flow goalKw=" + goalKw + " budgetKw=" + budgetKw
+                + " timeoutMs=" + ZERO_RESPONSE_MS);
             return trialKw;
         }
 
@@ -146,7 +161,7 @@ final class CcsStartupProbe {
         used = true;
         zeroStart = false;
         trialKw = STEP_KW;
-        trialSince = now;
+        trialSince = lastStepAt = now;
         System.out.println("[QC45] CCS startup step 5->6kW actualW=" + reading.watts
             + " currentA=" + reading.amps + " timeoutMs=" + RESPONSE_MS);
         return STEP_KW;
