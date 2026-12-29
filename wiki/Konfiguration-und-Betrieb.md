@@ -107,6 +107,7 @@ loadmanager.gridLimitA=35.0
 loadmanager.daytimeTargetA=25.0
 loadmanager.hysteresisA=1.5
 loadmanager.minDcKw=5
+loadmanager.ccsStartMaxKw=10
 loadmanager.maxDcKw=35
 loadmanager.minAcKw=5
 loadmanager.maxAcKw=43
@@ -129,7 +130,13 @@ wie nachts. Außerhalb des Tagesprofils gilt keine feste 35-A-Grenze.
 `hysteresisA` bildet einen Haltebereich bis höchstens 5 % des aktiven Sollwerts.
 Er wird nicht zusätzlich vom Sollwert abgezogen und schafft keine Reserve
 für neue Erhöhungen. Ausstehende DC-Leistung wird weiterhin reserviert;
-weitere Erhöhungen benötigen zwei bestätigende Leistungsmessungen.
+reguläre Erhöhungen benötigen zwei bestätigende Leistungsmessungen.
+
+`loadmanager.ccsStartMaxKw` begrenzt den [einmaligen CCS-Startschritt bei
+0 A](LoadManager.md#ccs-start-vor-dem-ersten-stromfluss). Zulässig sind
+ganze Werte von 5 bis 10 kW. Der Standard ist 10 kW. Mit 5 kW entfällt
+dieser Schritt. Die bisherige Regel für stabilen Ladestrom bei geringer
+Leistung bleibt verfügbar.
 
 ### Zeitraum mit Wochenendprofil
 
@@ -245,11 +252,13 @@ Hauptlog der Erweiterung:
 ```
 
 Das Log rotiert **im laufenden Betrieb**, bevor die aktive Datei 10 MiB
-überschreitet. Drei Sicherungen bleiben erhalten (`.1` ist die neueste,
-`.3` die älteste); die älteste wird bei der nächsten Rotation gelöscht.
-Aktive Datei und Sicherungen belegen zusammen höchstens **40 MiB**, auch
-bei aktiviertem vollständigem RX-Mitschnitt. Dafür sind weder Cronjob noch
-regelmäßige Neustarts oder zusätzliche Properties erforderlich.
+überschreitet. Mit bis zu sieben Sicherungen (`.1` bis `.7`, neueste zuerst)
+belegt es insgesamt höchstens **80 MiB**. Bei weniger als 74 MiB freiem
+Speicher oder unbekannter Kapazität behält die Rotation höchstens drei
+Sicherungen (insgesamt 40 MiB). Die erfasste Zeit hängt vom Logvolumen ab.
+Der LoadManager protokolliert unveränderte Sollwerte im Bereitschaftsbetrieb
+alle 60 Sekunden und bei aktiver DC-Sitzung alle 10 Sekunden. Änderungen
+und die Ergebnisse der Startversuche meldet er direkt.
 
 Beim Start kürzt die Integration übergroße Altdateien aus früheren Versionen
 direkt auf ihre letzten 10 MiB. Dabei wird keine große temporäre Kopie

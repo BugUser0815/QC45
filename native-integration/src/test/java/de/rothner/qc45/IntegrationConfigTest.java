@@ -7,6 +7,18 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public final class IntegrationConfigTest {
+    @Test public void ccsStartCapIsBoundedAndDefaultsToTen() {
+        Properties p = new Properties();
+        assertEquals(10, Integration.gridSettings(p).ccsStartMaxKw);
+        p.setProperty("loadmanager.ccsStartMaxKw", "5");
+        assertEquals(5, Integration.gridSettings(p).ccsStartMaxKw);
+        for (String invalid : new String[] {"4", "11", "NaN"}) {
+            p.setProperty("loadmanager.ccsStartMaxKw", invalid);
+            try { Integration.gridSettings(p); fail(invalid); }
+            catch (IllegalArgumentException expected) { /* invalid limit */ }
+        }
+    }
+
     @Test public void existingInstallationDefaultsToThirtyFiveAmpE() {
         Integration.GridSettings s = Integration.gridSettings(new Properties());
         assertEquals(35.0d, s.nominalA, 0.000001d);

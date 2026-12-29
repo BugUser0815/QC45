@@ -147,9 +147,10 @@ Typical persistent integration log:
 ```
 
 The log rotates **while the integration is running**, before the active file
-exceeds 10 MiB. Three backups (`.1` newest through `.3` oldest) are kept;
-the oldest backup is deleted automatically. The active file and its backups
-therefore use at most 40 MiB, including timestamps and full RX diagnostics.
+exceeds 10 MiB. It keeps up to seven backups (`.1` newest through `.7`
+oldest), for a maximum of 80 MiB including the active file. If usable
+space at rotation is below 74 MiB or unknown, rotation retains at most
+three backups (40 MiB total). The time covered depends on logging volume.
 No cron job, reboot, or configuration change is needed for ongoing rotation.
 
 On startup, oversized files left by older versions are reduced in place to
@@ -220,11 +221,16 @@ Leistungswerten innerhalb von 1 kW um die Vorgabe liegen.
 Das gilt auch nach einer Reduzierung. Nahe dem Zielstrom werden
 die Schritte zusätzlich anhand des verfügbaren Stromabstands verkleinert.
 
-Nur beim CCS-Start darf die Regelung einmal von 5 auf 6 kW gehen, wenn die
-Leistung trotz ausreichender Freigabe bei konstantem Strom unter 4 kW bleibt.
-Ohne zwei passende Rückmeldungen innerhalb von fünf Sekunden nimmt sie
-diesen Schritt zurück. Die [Bedingungen und Diagnose](../wiki/LoadManager.md#ccs-start-bei-geringer-leistung)
-beschreiben die zusätzliche Prüfung der CCS-Messwerte und Netzreserve.
+Bei einer bestätigten CCS-Sitzung kann die Regelung vor dem ersten Stromfluss
+einmal auf bis zu `loadmanager.ccsStartMaxKw` (Standard 10 kW) erhöhen.
+Die höchste KSEM-Phase, evcc und die Schrittweite begrenzen die Freigabe.
+Ohne zwei passende Rückmeldungen innerhalb von 15 Sekunden nimmt die
+Regelung die Erhöhung zurück. Der Wert 5 deaktiviert diesen Schritt bei 0 A.
+
+Falls dieser Schritt ausblieb, ist bei konstantem Strom und 2,5 bis unter
+4 kW weiterhin ein einmaliger Versuch mit 6 kW für fünf Sekunden möglich.
+Die [Bedingungen und Diagnose](../wiki/LoadManager.md#ccs-start-vor-dem-ersten-stromfluss)
+beschreiben beide Fälle und die Prüfung der Netzreserve.
 
 Der wirksame Stromsollwert ist das Minimum aus dem Zeitprofil,
 `loadmanager.targetA` und der Freigabegrenze. Tagsüber (Mo–Fr 06:30–18:00 Uhr

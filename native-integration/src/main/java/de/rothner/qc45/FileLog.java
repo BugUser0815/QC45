@@ -13,8 +13,9 @@ import java.util.TimeZone;
 
 /** Routes native QC45 integration stdout/stderr to one compact persistent logfile. */
 public final class FileLog {
-    private static final long ROTATE_BYTES = 10L * 1024L * 1024L;
-    private static final int ROTATE_FILES = 3;
+    static final long ROTATE_BYTES = 10L * 1024L * 1024L;
+    static final int ROTATE_FILES = 7;
+    private static final long FREE_RESERVE_BYTES = 64L * 1024L * 1024L;
     private static boolean installed;
     private static PrintStream fileStream;
     private static PrintStream originalOut;
@@ -73,12 +74,19 @@ public final class FileLog {
         return format.format(new Date());
     }
 
+    // Keep at most the previous three backups when space for another
+    // generation plus the reserve is unavailable (including unknown space).
     private static void rotate(File file, int backups) throws IOException {
-        File oldest = new File(file.getPath() + "." + backups);
-        if (oldest.exists() && !oldest.delete()) {
-            throw new IOException("Cannot remove old log: " + oldest);
+        int keep = backups;
+        if (backups > 3 && file.getUsableSpace() < FREE_RESERVE_BYTES + ROTATE_BYTES)
+            keep = 3;
+        for (int i = backups; i >= keep; i--) {
+            File oldest = new File(file.getPath() + "." + i);
+            if (oldest.exists() && !oldest.delete()) {
+                throw new IOException("Cannot remove old log: " + oldest);
+            }
         }
-        for (int i = backups - 1; i >= 1; i--) {
+        for (int i = keep - 1; i >= 1; i--) {
             File from = new File(file.getPath() + "." + i);
             File to = new File(file.getPath() + "." + (i + 1));
             if (from.exists() && !from.renameTo(to)) {
