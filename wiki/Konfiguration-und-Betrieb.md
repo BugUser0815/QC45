@@ -132,10 +132,11 @@ Er wird nicht zusätzlich vom Sollwert abgezogen und schafft keine Reserve
 für neue Erhöhungen. Ausstehende DC-Leistung wird weiterhin reserviert;
 reguläre Erhöhungen benötigen zwei bestätigende Leistungsmessungen.
 
-`loadmanager.ccsStartMaxKw` begrenzt den [einmaligen CCS-Startschritt bei
+`loadmanager.ccsStartMaxKw` begrenzt die [einmalige CCS-Startrampe bei
 0 A](LoadManager.md#ccs-start-vor-dem-ersten-stromfluss). Zulässig sind
 ganze Werte von 5 bis 10 kW. Der Standard ist 10 kW. Mit 5 kW entfällt
-dieser Schritt. Die bisherige Regel für stabilen Ladestrom bei geringer
+diese Rampe. `rampUpKwPerLoop` begrenzt jede einzelne Erhöhung.
+Die bisherige Regel für stabilen Ladestrom bei geringer
 Leistung bleibt verfügbar.
 
 ### Zeitraum mit Wochenendprofil

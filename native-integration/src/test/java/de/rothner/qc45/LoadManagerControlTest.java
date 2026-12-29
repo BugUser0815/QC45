@@ -300,6 +300,93 @@ public final class LoadManagerControlTest {
     }
 
     @Test
+    public void oneKwRampReachesEachStartBudgetWithoutExceedingIt() throws Exception {
+        for (int i = 0; i <= 350; i++) {
+            double amps = i / 10.0d;
+            Fixture f = ccsFixture(1);
+            f.meter.criticalA = amps;
+            int budget = (int)Math.floor((34.0d - amps) * 0.60d);
+            for (int cycle = 0; cycle <= 6; cycle++) {
+                f.ccs(360, 0);
+                int expected = Math.min(5 + cycle, Math.max(5, Math.min(10, budget)));
+                assertEquals("L2=" + amps + " cycle=" + cycle, expected, f.command());
+            }
+        }
+    }
+
+    @Test
+    public void smallerStepsDoNotRestartTheResponseDeadlineOrReuseFrames() throws Exception {
+        Fixture f = ccsFixture(1);
+        f.ccs(0, 0);
+        f.ccs(0, 0);
+        assertEquals(6, f.command());
+        f.manager.runCycle(f.now + 400L);
+        assertEquals(6, f.command());
+        for (int seconds = 1; seconds <= 14; seconds++) {
+            f.ccs(0, 0);
+            assertEquals(Math.min(10, 6 + seconds), f.command());
+        }
+        f.now += 100L;
+        f.ccs(0, 0);
+        assertEquals(5, f.command());
+        assertStaysAtFive(f, 10);
+    }
+
+    @Test
+    public void startRampStopsAtFirstCurrentUntilTwoMatchingResponses() throws Exception {
+        Fixture f = ccsFixture(1);
+        f.ccs(360, 0);
+        f.ccs(360, 0);
+        f.ccs(360, 0);
+        assertEquals(7, f.command());
+        f.ccs(360, 8);
+        f.ccs(360, 8);
+        assertEquals(7, f.command());
+        f.ccs(360, 19);
+        assertEquals(7, f.command());
+        f.ccs(360, 19);
+        assertEquals(8, f.command());
+    }
+
+    @Test
+    public void futureStepsCanOnlyLoseBudgetAndCancelIfCurrentStepNoLongerFits() throws Exception {
+        for (boolean meter : new boolean[] {false, true}) {
+            Fixture f = ccsFixture(1);
+            f.ccs(0, 0);
+            f.ccs(0, 0);
+            assertEquals(6, f.command());
+            if (meter) f.meter.criticalA = 21.0d;
+            else f.limits.requestDcBudget(7);
+            f.ccs(0, 0);
+            assertEquals(7, f.command());
+            f.meter.criticalA = 4;
+            f.limits.requestDcBudget(35);
+            f.ccs(0, 0);
+            assertEquals(7, f.command());
+            if (meter) f.meter.criticalA = 23.0d;
+            else f.limits.requestDcBudget(6);
+            f.ccs(0, 0);
+            assertEquals(5, f.command());
+            f.meter.criticalA = 4;
+            f.limits.requestDcBudget(35);
+            f.ccs(0, 0);
+            assertEquals(5, f.command());
+        }
+    }
+
+    @Test
+    public void noFurtherStartIncreaseOutsideFirstFifteenSeconds() throws Exception {
+        Fixture f = ccsFixture(1);
+        f.limits.requestDcBudget(5);
+        for (int i = 0; i < 14; i++) f.ccs(0, 0);
+        f.limits.requestDcBudget(35);
+        f.ccs(0, 0);
+        assertEquals(6, f.command());
+        f.ccs(0, 0);
+        assertEquals(6, f.command());
+    }
+
+    @Test
     public void zeroStartRespectsDaytimeAndConfiguredHolidayPeriod() throws Exception {
         Calendar local = Calendar.getInstance(TimeZone.getTimeZone("Europe/Berlin"));
         local.clear();
@@ -422,7 +509,11 @@ public final class LoadManagerControlTest {
     }
 
     private static Fixture ccsFixture() throws Exception {
-        Fixture f = new Fixture(5);
+        return ccsFixture(5);
+    }
+
+    private static Fixture ccsFixture(int ramp) throws Exception {
+        Fixture f = new Fixture(ramp);
         f.station.id = "ccs";
         f.station.active[2] = true;
         f.meter.criticalA = 8.9d;

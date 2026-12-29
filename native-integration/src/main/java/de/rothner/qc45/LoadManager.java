@@ -131,8 +131,7 @@ public final class LoadManager extends Thread {
         this.maxDcKw = Math.min(DC_HARD_MAX_KW, maxDcKw);
         this.intervalMs = intervalMs;
         this.rampUpKwPerLoop = rampUpKwPerLoop;
-        this.ccsStartMaxKw = (int)Math.min(ccsStartMaxKw,
-            (long)CcsStartupProbe.START_KW + rampUpKwPerLoop);
+        this.ccsStartMaxKw = ccsStartMaxKw;
     }
 
     public void shutdown() {
@@ -252,7 +251,7 @@ public final class LoadManager extends Thread {
                         && !state.blocked && !state.stageLimited && elapsedMs <= 1000L;
                     targetDcKw = ccsStartup.adjust(now + elapsedMs, eligible, reading,
                         commandedDcKw, actualDcKw, targetDcKw, activePhaseTargetA - criticalA,
-                        Math.min(ccsStartMaxKw, availableKw), confirmedActualDcKw);
+                        Math.min(ccsStartMaxKw, availableKw), confirmedActualDcKw, rampUpKwPerLoop);
                     targetDcKw = Math.min(targetDcKw, availableKw);
                 }
                 limits.setGridTargetsAndPrearm(active.dcConnector, active.ac,

@@ -222,12 +222,14 @@ Das gilt auch nach einer Reduzierung. Nahe dem Zielstrom werden
 die Schritte zusätzlich anhand des verfügbaren Stromabstands verkleinert.
 
 Bei einer bestätigten CCS-Sitzung kann die Regelung vor dem ersten Stromfluss
-einmal auf bis zu `loadmanager.ccsStartMaxKw` (Standard 10 kW) erhöhen.
-Die höchste KSEM-Phase, evcc und die Schrittweite begrenzen die Freigabe.
-Ohne zwei passende Rückmeldungen innerhalb von 15 Sekunden nimmt die
-Regelung die Erhöhung zurück. Der Wert 5 deaktiviert diesen Schritt bei 0 A.
+auf bis zu `loadmanager.ccsStartMaxKw` (Standard 10 kW) erhöhen.
+Die höchste KSEM-Phase und evcc begrenzen das Ziel. Bei einer Schrittweite
+von 1 kW sind dafür bis zu fünf Regelschritte nötig. Die Frist von 15 Sekunden
+beginnt mit der ersten Erhöhung und gilt für den gesamten Versuch. Ohne zwei
+passende Rückmeldungen nimmt die Regelung die Erhöhung zurück. Der Wert 5
+deaktiviert die Startrampe bei 0 A.
 
-Falls dieser Schritt ausblieb, ist bei konstantem Strom und 2,5 bis unter
+Falls diese Anhebung ausblieb, ist bei konstantem Strom und 2,5 bis unter
 4 kW weiterhin ein einmaliger Versuch mit 6 kW für fünf Sekunden möglich.
 Die [Bedingungen und Diagnose](../wiki/LoadManager.md#ccs-start-vor-dem-ersten-stromfluss)
 beschreiben beide Fälle und die Prüfung der Netzreserve.
