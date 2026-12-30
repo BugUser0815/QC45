@@ -20,6 +20,7 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
     private final Map<Integer,Long> remoteStartedAt = new HashMap<Integer,Long>();
     private final Map<Integer,String> remoteStartedTags = new HashMap<Integer,String>();
     private final Set<Integer> remoteSessionObserved = new HashSet<Integer>();
+    private boolean ccsStartedByAutoCharge;
 
     public ReflectionQC45() throws Exception {
         this(Class.forName("pt.efacec.es.mobie.agent.statemachines.CentralModule"),
@@ -503,6 +504,7 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
     }
 
     private void clearRemoteMarker(Integer key) {
+        if (key.intValue() == 2) ccsStartedByAutoCharge = false;
         remoteConnectors.remove(key);
         remoteStartedAt.remove(key);
         remoteStartedTags.remove(key);
@@ -677,13 +679,21 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
     }
 
     public void remoteStart(String idTag, int connector) throws Exception {
+        guardedStart(idTag, connector, false);
+    }
+
+    void startAutoCharge(String idTag) throws Exception {
+        guardedStart(idTag, 2, true);
+    }
+
+    private void guardedStart(String idTag, int connector, boolean autoCharge) throws Exception {
         RestartGuard guard = restartGuard;
         if (guard != null && !guard.beginStart()) throw new IllegalStateException("Restart in progress");
-        try { startNative(idTag, connector); }
+        try { startNative(idTag, connector, autoCharge); }
         finally { if (guard != null) guard.endActivity(); }
     }
 
-    private void startNative(String idTag, int connector) throws Exception {
+    private void startNative(String idTag, int connector, boolean autoCharge) throws Exception {
         if (idTag == null || idTag.trim().length() == 0) throw new IllegalArgumentException("missing idTag");
         if (connector < 1 || connector > 3) throw new IllegalArgumentException("connector must be 1..3");
         idTag = idTag.trim();
@@ -701,6 +711,7 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
             remoteConnectors.add(key);
             remoteStartedAt.put(key, Long.valueOf(System.currentTimeMillis()));
             remoteStartedTags.put(key, idTag);
+            if (connector == 2) ccsStartedByAutoCharge = autoCharge;
             remoteSessionObserved.remove(key);
         }
     }
@@ -713,12 +724,33 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
     }
 
     public void remoteStop(int connector) throws Exception {
-        abortSession(connector, -1, null, 0L);
+        abortSession(connector, -1, null, 0L, null);
     }
 
     public void stopExpiredSession(int connector, int transactionId, String localId, long startedAt) throws Exception {
         if (transactionId < 0) throw new IllegalArgumentException("Invalid timed stop transaction");
-        abortSession(connector, transactionId, localId, startedAt);
+        abortSession(connector, transactionId, localId, startedAt, null);
+    }
+
+    SessionAccess.Entry liveCcsSession() throws Exception {
+        return sessionAccess.matched(2, activeTransaction(2));
+    }
+
+    private synchronized boolean autoChargeMatches(SessionAccess.Entry expected, Object tx) throws Exception {
+        return ccsStartedByAutoCharge && expected != null && expected.connector == 2
+            && expected.method == SessionAccess.AUTOCHARGE
+            && expected.idTag.equals(remoteStartedTags.get(Integer.valueOf(2)))
+            && isCcsCharge(2) && isRemoteSession(2)
+            && expected.idTag.equals(transactionIdTag(tx))
+            && sessionAccess.matched(2, tx) == expected;
+    }
+
+    boolean canStopAutoCharge(SessionAccess.Entry expected) throws Exception {
+        return autoChargeMatches(expected, activeTransaction(2));
+    }
+
+    void stopConfirmedAutoCharge(SessionAccess.Entry expected) throws Exception {
+        abortSession(2, expected.tx, expected.localId, expected.startedAt, expected);
     }
 
     // Only the native session observed at start or a matching live OCPP ID
@@ -764,7 +796,8 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
         return String.valueOf(transactionId).equals(live) ? identity : null;
     }
 
-    private void abortSession(int connector, int transactionId, String localId, long startedAt) throws Exception {
+    private void abortSession(int connector, int transactionId, String localId, long startedAt,
+                              SessionAccess.Entry autoCharge) throws Exception {
         if (connector < 1 || connector > 3) throw new IllegalArgumentException("connector must be 1..3");
         Object cm = central();
         Object target = satellite(connector);
@@ -777,13 +810,19 @@ public final class ReflectionQC45 implements ChargingLimitIo, ChargingSessionIde
         if (transactionId >= 0) {
             transactionUniqueId = timedStopTarget(tx, transactionId, localId, startedAt);
             if (transactionUniqueId == null) {
-                throw new IllegalStateException("Live transaction does not match the expired session");
+                throw new IllegalStateException("Live transaction does not match the requested session");
             }
         } else if (tx != null) {
             Object txId = tx.getClass().getMethod("getUniqueId").invoke(tx);
             if (txId != null) transactionUniqueId = String.valueOf(txId);
         }
         Method abort = listener.getClass().getMethod("abortCharge", String.class, String.class, String.class);
+        if (autoCharge != null) {
+            Object latest = activeTransaction(2);
+            if (!autoChargeMatches(autoCharge, latest)
+                    || !transactionUniqueId.equals(transactionIdentity(latest)))
+                throw new IllegalStateException("AutoCharge session changed before stop");
+        }
         Object value = abort.invoke(listener, satelliteUniqueId, transactionUniqueId, "");
         boolean result = value instanceof Boolean && ((Boolean) value).booleanValue();
         if (!result) throw new IllegalStateException("abortCharge returned false");

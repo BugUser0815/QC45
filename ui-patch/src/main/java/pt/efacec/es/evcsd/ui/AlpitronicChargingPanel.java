@@ -30,6 +30,8 @@ class AlpitronicChargingPanel extends WaitingForCardChargingTimer {
         super.stop();
     }
 
+    boolean safetyMessageVisible() { return safetyStatus.isVisible(); }
+
     public void setInfo(ChargeInfo info) {
         super.setInfo(info);
     }

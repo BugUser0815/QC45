@@ -46,7 +46,7 @@ final class AutoChargeServer extends Thread {
                     && station.idTag(2).length() == 0 && station.isCcsCharge(2)
                     && !station.emergencyStopPressed();
             }
-            public void start(String idTag) throws Exception { station.remoteStart(idTag, 2); }
+            public void start(String idTag) throws Exception { station.startAutoCharge(idTag); }
             public void stopIfOwned(String idTag) throws Exception {
                 station.stopAutoChargeIfOwned(idTag);
             }

@@ -343,6 +343,9 @@ public final class Integration {
                 integration.autoCharge = AutoChargeServer.configured(p, station, ocppBridge);
                 ocpp15Bridge.setAutoCharge(integration.autoCharge.policy);
                 integration.autoCharge.open();
+                if (modbus != null && !"off".equalsIgnoreCase(p.getProperty("dashboard.autocharge.keys", "").trim())) {
+                    modbus.enableAutoChargeStop(integration.autoCharge.policy);
+                }
             } catch (Exception e) {
                 if (integration.autoCharge != null) integration.autoCharge.shutdown();
                 if (ocpp15Bridge != null) ocpp15Bridge.setAutoCharge(null);

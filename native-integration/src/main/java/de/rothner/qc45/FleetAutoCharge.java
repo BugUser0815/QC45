@@ -74,6 +74,14 @@ final class FleetAutoCharge {
         return owned != null && owned.confirmed && owned.transactionId == transactionId;
     }
 
+    // The PLC link can have gone idle long before the driver comes back.
+    // Only the confirmed start we still own can be stopped from the display.
+    synchronized boolean owns(SessionAccess.Entry session) {
+        return running && session != null && session.connector == 2
+            && session.method == SessionAccess.AUTOCHARGE && confirmed(session.tx)
+            && owned.started && !owned.abort && owned.idTag.equals(session.idTag);
+    }
+
     synchronized void end(Object source, String token) {
         if (current != null && current.source == source && (token == null || current.token.equals(token))) current = null;
     }

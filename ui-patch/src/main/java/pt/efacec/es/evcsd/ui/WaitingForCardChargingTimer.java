@@ -84,7 +84,7 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
     private ImageIcon icone;
     int barValue;
     String imageID;
-    private Timer timer;
+    private volatile Timer timer;
     boolean efacecScreensON;
     private JLabel jLabel1;
     private JLabel jLabelText;
@@ -100,6 +100,8 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
     private static boolean cardStopSawLoggedOut;
     private static boolean cardStopArmed;
     private volatile boolean cardStopPending;
+    private final AutoChargeControls autoCharge = new AutoChargeControls();
+    private boolean readLiveBlock;
 
     public WaitingForCardChargingTimer() {
         this.displayConnector = 0;
@@ -136,12 +138,14 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
     }
 
     public void start() {
+        autoCharge.setEnabled(true);
         setVisible(true);
         ensureScreenTimer();
     }
 
     public void stop() {
         stopScreenTimer();
+        autoCharge.setEnabled(false);
     }
 
     public void setInfo(ChargeInfo info) {
@@ -164,12 +168,20 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
     private synchronized void ensureScreenTimer() {
         if (timer != null) return;
         timer = new Timer("qc45-charge-screen", true);
+        final Timer owner = timer;
         timer.scheduleAtFixedRate(new TimerTask() {
             public void run() {
+                final long sample = System.nanoTime();
                 final ImageIcon next = renderChargePage();
-                if (next == null) return;
+                final LoadBalancingTelemetry data = readLiveBlock && next != null
+                    && !showStopConfirmation() ? lastBalancingData : null;
+                final byte[] offer = AutoChargeControls.available(displayConnector, data)
+                    ? AutoChargeControls.query() : null;
                 SwingUtilities.invokeLater(new Runnable() {
                     public void run() {
+                        if (timer != owner) return;
+                        autoCharge.update(offer, data, sample);
+                        if (next == null) return;
                         icone = next;
                         jLabel1.setIcon(next);
                         jLabel1.repaint();
@@ -211,6 +223,8 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
         jLabel1.setHorizontalAlignment(JLabel.CENTER);
         jLabel1.setBounds(0, 0, WIDTH, HEIGHT);
         add(jLabel1);
+        autoCharge.setBounds(0, 0, WIDTH, HEIGHT);
+        add(autoCharge, 0);
     }
 
     private void renderAndSet(boolean ignored) {
@@ -297,7 +311,7 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
         g.fillRect(0, 0, WIDTH, HEIGHT);
 
         drawHeader(g);
-        drawStopSoftKey(g);
+        drawStopSoftKey(g, "LADEVORGANG", "ABBRECHEN");
 
         g.setColor(PRIMARY);
         g.setFont(font(Font.BOLD, 30));
@@ -335,7 +349,7 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
         return new ImageIcon(image);
     }
 
-    private void drawStopSoftKey(Graphics2D g) {
+    static void drawStopSoftKey(Graphics2D g, String title, String action) {
         int x = 18;
         int y = 128;
         int width = 190;
@@ -346,9 +360,9 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
         g.fillRect(x, y, width, height);
         g.setColor(PRIMARY);
         g.setFont(font(Font.BOLD, 13));
-        centered(g, "LADEVORGANG", x + width / 2, y + 26);
+        centered(g, title, x + width / 2, y + 26);
         g.setFont(font(Font.BOLD, 15));
-        centered(g, "ABBRECHEN", x + width / 2, y + 48);
+        centered(g, action, x + width / 2, y + 48);
 
         int outerX = 5;
         int innerX = 14;
@@ -845,11 +859,13 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
     }
 
     private void refreshChargingData(long now) {
+        readLiveBlock = false;
         try {
             int[] values = readRegisters(LoadBalancingTelemetry.FIRST_REGISTER,
                 LoadBalancingTelemetry.REGISTER_COUNT);
             lastBalancingData = LoadBalancingTelemetry.decode(values);
             lastBalancingDataFetch = now;
+            readLiveBlock = true;
             return;
         } catch (Throwable ignored) {
             if (now - lastBalancingDataFetch > 5000L) lastBalancingData = null;
@@ -894,6 +910,18 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
 
     private int[] readRegisters(int address, int count) throws Exception {
         String host = System.getProperty("qc45.modbus.host", "127.0.0.1");
+        byte[] request = { 3, 0, 0, 0, 0 };
+        putU16(request, 1, address);
+        putU16(request, 3, count);
+        byte[] pdu = exchange(host, request);
+        if (pdu.length != 2 + count * 2 || (pdu[0] & 0xff) != 3 || (pdu[1] & 0xff) != count * 2)
+            throw new IllegalStateException("Invalid Modbus register response");
+        int[] values = new int[count];
+        for (int i = 0; i < count; i++) values[i] = u16(pdu, 2 + i * 2);
+        return values;
+    }
+
+    static byte[] exchange(String host, byte[] payload) throws Exception {
         int port = Integer.getInteger("qc45.modbus.port", 1502).intValue();
         int tx = TRANSACTION.getAndIncrement() & 0xffff;
         Socket socket = new Socket();
@@ -903,31 +931,24 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
             OutputStream out = socket.getOutputStream();
             InputStream in = socket.getInputStream();
 
-            byte[] request = new byte[12];
+            byte[] request = new byte[7 + payload.length];
             putU16(request, 0, tx);
             putU16(request, 2, 0);
-            putU16(request, 4, 6);
+            putU16(request, 4, 1 + payload.length);
             request[6] = 1;
-            request[7] = 3;
-            putU16(request, 8, address);
-            putU16(request, 10, count);
+            System.arraycopy(payload, 0, request, 7, payload.length);
             out.write(request);
             out.flush();
 
             byte[] header = new byte[7];
             readFully(in, header, 0, header.length);
             int length = u16(header, 4);
-            if (u16(header, 0) != tx || u16(header, 2) != 0 || length < 3 || length > 260)
+            if (u16(header, 0) != tx || u16(header, 2) != 0 || header[6] != 1 || length < 3 || length > 260)
                 throw new IllegalStateException("Invalid Modbus response header");
 
             byte[] pdu = new byte[length - 1];
             readFully(in, pdu, 0, pdu.length);
-            if ((pdu[0] & 0xff) != 3 || (pdu[1] & 0xff) != count * 2 || pdu.length != 2 + count * 2)
-                throw new IllegalStateException("Invalid Modbus register response");
-
-            int[] values = new int[count];
-            for (int i = 0; i < count; i++) values[i] = u16(pdu, 2 + i * 2);
-            return values;
+            return pdu;
         } finally {
             try { socket.close(); } catch (Throwable ignored) {}
         }
@@ -961,13 +982,17 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
 
         value = nonBlank(System.getProperty(LEGACY_EVCC_URL_PROPERTY));
         if (value != null) return value;
+        return dashboardProperty(AKKUBOOST_URL_PROPERTY);
+    }
 
+    static String dashboardProperty(String key) {
+        String value;
         String configPath = nonBlank(System.getProperty(INTEGRATION_CONFIG_PROPERTY));
         if (configPath == null) configPath = INTEGRATION_CONFIG_PATH;
         InputStream input = null;
         try {
             input = new FileInputStream(configPath);
-            value = property(input, AKKUBOOST_URL_PROPERTY);
+            value = property(input, key);
             if (value != null) return value;
         } catch (Throwable ignored) {
             // The bundled dashboard configuration remains a safe default.
@@ -978,7 +1003,7 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
         input = WaitingForCardChargingTimer.class.getResourceAsStream(DASHBOARD_CONFIG_RESOURCE);
         if (input == null) return null;
         try {
-            return property(input, AKKUBOOST_URL_PROPERTY);
+            return property(input, key);
         } catch (Throwable ignored) {
             return null;
         } finally {
@@ -998,14 +1023,14 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
         return value.length() == 0 ? null : value;
     }
 
-    private static String formatEnergy(long wh) {
+    static String formatEnergy(long wh) {
         DecimalFormatSymbols symbols = new DecimalFormatSymbols(Locale.GERMANY);
         DecimalFormat format = new DecimalFormat("0.0", symbols);
         format.setGroupingUsed(false);
         return format.format(wh / 1000.0d) + " kWh";
     }
 
-    private static String formatDuration(int totalSeconds) {
+    static String formatDuration(int totalSeconds) {
         int seconds = Math.max(0, totalSeconds);
         int hours = seconds / 3600;
         int minutes = (seconds % 3600) / 60;
@@ -1030,7 +1055,7 @@ public class WaitingForCardChargingTimer extends JPanel implements ActionPanel<C
         g.drawString(text, rightX - g.getFontMetrics().stringWidth(text), baseline);
     }
 
-    private static void textAA(Graphics2D g) {
+    static void textAA(Graphics2D g) {
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);

@@ -1,12 +1,18 @@
 package pt.efacec.es.evcsd.ui;
 
 import java.awt.Image;
+import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.Arrays;
 import java.util.Properties;
 import javax.imageio.ImageIO;
 import javax.swing.ImageIcon;
@@ -17,14 +23,14 @@ public final class UiPatchTest {
     private UiPatchTest() {}
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 13) throw new IllegalArgumentException("thirteen preview paths are required");
+        if (args.length != 17) throw new IllegalArgumentException("17 preview paths are required");
         require(ConnectorImages.resourcesAvailable(), "connector image resources");
         verifyLogoResource();
         verifyAkkuboostConfiguration();
         verifyDecoder();
         verifyAcKeepsChargingDuringDcBlock();
         verifyFreshIdleEndsSession();
-        verifyCardStopConfirmation();
+        verifyCardStopConfirmation(args[13]);
         render(args[0], 0);
         render(args[1], 1);
         render(args[2], 2);
@@ -40,7 +46,8 @@ public final class UiPatchTest {
         renderSparsePanel(new PrepareChademoChargePanel(), args[10]);
         renderSparsePanel(new PrepareACChargePanel(43), args[11]);
         renderRemoteStartedOverview(args[12]);
-        System.out.println("UI tests passed; thirteen 640x480 previews rendered");
+        verifyAutoCharge(args);
+        System.out.println("UI tests passed; 17 previews rendered at 640x480");
     }
 
     private static void verifyLogoResource() throws Exception {
@@ -166,8 +173,8 @@ public final class UiPatchTest {
             new pt.efacec.es.evcsd.ui.info.ChargeInfo(true);
             int[] raw = telemetry(0, true);
             raw[1] = LoadBalancingTelemetry.FLAG_REMOTE_START;
-            set(panel, "lastBalancingData", LoadBalancingTelemetry.decode(raw));
             setLong(panel, "lastBalancingDataFetch", System.currentTimeMillis());
+            set(panel, "lastBalancingData", LoadBalancingTelemetry.decode(raw));
             Method session = WaitingForCardChargingTimer.class.getDeclaredMethod(
                 "isChargingSession");
             session.setAccessible(true);
@@ -183,8 +190,8 @@ public final class UiPatchTest {
     private static void render(String path, int safetyState) throws Exception {
         InCCSChargingPanel panel = new InCCSChargingPanel(0, 0, false, false);
         try {
-            set(panel, "lastBalancingData", LoadBalancingTelemetry.decode(telemetry(safetyState)));
             setLong(panel, "lastBalancingDataFetch", System.currentTimeMillis());
+            set(panel, "lastBalancingData", LoadBalancingTelemetry.decode(telemetry(safetyState)));
             set(panel, "lastBatterySoc", Integer.valueOf(64));
 
             Method render = WaitingForCardChargingTimer.class.getDeclaredMethod("renderChargePage");
@@ -210,15 +217,15 @@ public final class UiPatchTest {
         writeAndVerify(image, path);
     }
 
-    private static void verifyCardStopConfirmation() throws Exception {
+    private static void verifyCardStopConfirmation(String path) throws Exception {
         InCCSChargingPanel panel = new InCCSChargingPanel(0, 0, false, false);
         InCCSChargingPanel afterCard = null;
         try {
             Method pending = WaitingForCardChargingTimer.class.getDeclaredMethod(
                 "showStopConfirmation");
             pending.setAccessible(true);
-            set(panel, "lastBalancingData", LoadBalancingTelemetry.decode(telemetry(0)));
             setLong(panel, "lastBalancingDataFetch", System.currentTimeMillis());
+            set(panel, "lastBalancingData", LoadBalancingTelemetry.decode(telemetry(0)));
 
             panel.setInfo(new pt.efacec.es.evcsd.ui.info.ChargeInfo(true, true));
             require(!((Boolean)pending.invoke(panel)).booleanValue(),
@@ -230,8 +237,8 @@ public final class UiPatchTest {
 
             // Main creates a fresh panel for the next state message.
             afterCard = new InCCSChargingPanel(0, 0, false, false);
-            set(afterCard, "lastBalancingData", LoadBalancingTelemetry.decode(telemetry(0)));
             setLong(afterCard, "lastBalancingDataFetch", System.currentTimeMillis());
+            set(afterCard, "lastBalancingData", LoadBalancingTelemetry.decode(telemetry(0)));
             afterCard.setInfo(new pt.efacec.es.evcsd.ui.info.ChargeInfo(true, true));
             require(((Boolean)pending.invoke(afterCard)).booleanValue(),
                 "matching card must show stop option across panel replacement");
@@ -245,6 +252,7 @@ public final class UiPatchTest {
             graphics.dispose();
             require(stopRedPixels(image) > 1000,
                 "matching card must render the red stop softkey");
+            writePreview(image, path);
 
             afterCard.setInfo(new pt.efacec.es.evcsd.ui.info.ChargeInfo(true, false));
             require(!((Boolean)pending.invoke(afterCard)).booleanValue(),
@@ -259,8 +267,8 @@ public final class UiPatchTest {
 
             afterCard.setInfo(new pt.efacec.es.evcsd.ui.info.ChargeInfo(false, false));
             afterCard.setInfo(new pt.efacec.es.evcsd.ui.info.ChargeInfo(true, true));
-            set(afterCard, "lastBalancingData", LoadBalancingTelemetry.decode(telemetry(0)));
             setLong(afterCard, "lastBalancingDataFetch", System.currentTimeMillis());
+            set(afterCard, "lastBalancingData", LoadBalancingTelemetry.decode(telemetry(0)));
             require(!((Boolean)pending.invoke(afterCard)).booleanValue(),
                 "new charging session must not inherit the stop option");
         } finally {
@@ -270,11 +278,117 @@ public final class UiPatchTest {
         }
     }
 
+    private static BufferedImage autoChargeView(AutoChargeControls controls, String background) throws Exception {
+        BufferedImage image = ImageIO.read(new File(background));
+        java.awt.Graphics2D g = image.createGraphics();
+        controls.paint(g);
+        g.dispose();
+        return image;
+    }
+
+    private static void press(AutoChargeControls controls, int key, long now) {
+        require(controls.handleKey(KeyEvent.KEY_PRESSED, key, now), "button press");
+        require(controls.handleKey(KeyEvent.KEY_RELEASED, key, now), "button release");
+    }
+
+    private static void verifyAutoCharge(String[] paths) throws Exception {
+        LoadBalancingTelemetry data = LoadBalancingTelemetry.decode(telemetry(0, true));
+        require(AutoChargeControls.available(0, data) && AutoChargeControls.available(2, data),
+            "CCS overview and shared timer");
+        require(!AutoChargeControls.available(1, data) && !AutoChargeControls.available(3, data),
+            "do not intercept CHAdeMO or AC keys");
+        int[] raw = telemetry(0, true);
+        raw[2] = 1;
+        require(!AutoChargeControls.available(0, LoadBalancingTelemetry.decode(raw)), "no CHAdeMO stop");
+        AutoChargeControls controls = new AutoChargeControls();
+        controls.setSize(640, 480);
+        byte[] ticket = new byte[19];
+        ticket[0] = 65;
+        ticket[1] = 1;
+        ticket[2] = 1;
+        long now = System.nanoTime();
+        for (byte[] reply : new byte[][] { null, {65, 1, 0}, {65, 1, 1}, {(byte)193, 1} }) {
+            controls.update(reply, data, now);
+            require(!controls.handleKey(KeyEvent.KEY_PRESSED, KeyEvent.VK_F2, now),
+                "remote flag alone or incompatible server must not intercept keys");
+        }
+        controls.update(ticket, data, now);
+        require(!controls.handleKey(KeyEvent.KEY_PRESSED, KeyEvent.VK_F3, now), "other keys pass through");
+        press(controls, KeyEvent.VK_F1, now);
+        BufferedImage normal = autoChargeView(controls, paths[0]);
+        require(stopRedPixels(normal) == 0, "upper left alone cannot stop");
+        writeAndVerify(normal, paths[14]);
+        controls.handleKey(KeyEvent.KEY_PRESSED, KeyEvent.VK_F2, now);
+        controls.handleKey(KeyEvent.KEY_PRESSED, KeyEvent.VK_F2, now);
+        BufferedImage prompt = autoChargeView(controls, paths[0]);
+        require(stopRedPixels(prompt) > 1000, "red AutoCharge confirmation");
+        writePreview(prompt, paths[15]);
+        press(controls, KeyEvent.VK_F1, now); // chord while right is still held
+        controls.handleKey(KeyEvent.KEY_RELEASED, KeyEvent.VK_F2, now);
+        require(stopRedPixels(autoChargeView(controls, paths[0])) > 1000, "release first key before confirming");
+        press(controls, KeyEvent.VK_F2, now);
+        require(stopRedPixels(autoChargeView(controls, paths[0])) == 0, "right cancels");
+        press(controls, KeyEvent.VK_F2, now);
+        byte[] other = ticket.clone();
+        other[18] = 7;
+        controls.update(other, data, now);
+        require(stopRedPixels(autoChargeView(controls, paths[0])) == 0, "new transaction cancels");
+        press(controls, KeyEvent.VK_F2, now);
+        controls.update(null, null, now);
+        require(!controls.handleKey(KeyEvent.KEY_PRESSED, KeyEvent.VK_F1, now), "no stale stop");
+        controls.update(ticket, data, now);
+        require(!controls.handleKey(KeyEvent.KEY_PRESSED, KeyEvent.VK_F2, now + 2500000001L),
+            "old sample cannot open prompt");
+        press(controls, KeyEvent.VK_F2, now);
+        for (int i = 1; i <= 10; i++) controls.update(ticket, data, now + i * 1000000000L);
+        require(stopRedPixels(autoChargeView(controls, paths[0])) == 0, "ten second timeout");
+        verifyConfirmedStop(paths, data, ticket);
+    }
+
+    private static void verifyConfirmedStop(String[] paths, LoadBalancingTelemetry data, byte[] ticket)
+            throws Exception {
+        String oldPort = System.getProperty("qc45.modbus.port");
+        ServerSocket local = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+        local.setSoTimeout(2000);
+        try {
+            System.setProperty("qc45.modbus.port", String.valueOf(local.getLocalPort()));
+            AutoChargeControls controls = new AutoChargeControls();
+            controls.setSize(640, 480);
+            long now = System.nanoTime();
+            controls.update(ticket, data, now);
+            press(controls, KeyEvent.VK_F2, now);
+            autoChargeView(controls, paths[0]);
+            press(controls, KeyEvent.VK_F1, now);
+            press(controls, KeyEvent.VK_F1, now);
+            Socket socket = local.accept();
+            try {
+                socket.setSoTimeout(2000);
+                byte[] frame = new byte[26];
+                new DataInputStream(socket.getInputStream()).readFully(frame);
+                require(frame[4] == 0 && frame[5] == 20 && frame[6] == 1, "local Modbus header");
+                byte[] expected = ticket.clone();
+                expected[2] = 3;
+                require(Arrays.equals(expected, Arrays.copyOfRange(frame, 7, 26)), "only confirmed offer sent");
+                socket.getOutputStream().write(new byte[] { frame[0], frame[1], 0, 0, 0, 4, 1, 65, 1, 2 });
+                require(socket.getInputStream().read() == -1, "single request per connection");
+            } finally { socket.close(); }
+            local.setSoTimeout(150);
+            try { local.accept().close(); throw new AssertionError("duplicate stop"); }
+            catch (java.net.SocketTimeoutException expected) {}
+            javax.swing.SwingUtilities.invokeAndWait(new Runnable() { public void run() {} });
+            require(!controls.handleKey(KeyEvent.KEY_PRESSED, KeyEvent.VK_F2, now), "no second request");
+            writeAndVerify(autoChargeView(controls, paths[0]), paths[16]);
+        } finally {
+            local.close();
+            restoreProperty("qc45.modbus.port", oldPort);
+        }
+    }
+
     private static void renderRemoteStartedOverview(String path) throws Exception {
         WaitingForCardChargingTimer panel = new WaitingForCardChargingTimer();
         try {
-            set(panel, "lastBalancingData", LoadBalancingTelemetry.decode(telemetry(0, true)));
             setLong(panel, "lastBalancingDataFetch", System.currentTimeMillis());
+            set(panel, "lastBalancingData", LoadBalancingTelemetry.decode(telemetry(0, true)));
             set(panel, "lastBatterySoc", Integer.valueOf(64));
             panel.setInfo(new pt.efacec.es.evcsd.ui.info.ChargeInfo(true, true));
 

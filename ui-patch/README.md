@@ -14,7 +14,7 @@ proprietäre Basis-JAR und ihre Zustandssteuerung bleiben erhalten.
 - Bereitschaftsseite mit dem originalen SGS-Elektrotechnik-Logo samt Schriftzug `Alexander & Marion Rothner`
 - keine Animationen, Verläufe, Rundinstrumente oder dekorativen Karten
 - feste Aktionsflächen an den ursprünglichen Bedienpositionen
-- normaler Ladebildschirm ohne lokale Stop-/Fortsetzen-Tasten
+- bestätigte AutoCharge-Ladung an CCS über die beiden oberen Gerätetasten beenden
 - RFID-gestartete Sessions zeigen die Ladeübersicht; nach erneuter gültiger Karte erscheint die Abbruchbestätigung
 - Beenden-Hinweis im normalen Ladebildschirm: `Zum Beenden Karte vorhalten oder App benutzen.`
 - RemoteStart-Sessions bleiben ebenfalls auf der vollständigen Ladeübersicht und zeigen
@@ -44,13 +44,14 @@ Die Zuordnung wird nicht zwischen den Ansichten verschoben:
 | Einstellungen/Sprache | Bestätigen | Nach oben | Zurück | Nach unten |
 | Diagnose | – | – | Zurück | – |
 | Bereitschaft | keine Funktion | keine Funktion | keine Funktion | keine Funktion |
-| Aktiver Ladevorgang | keine lokale Ladefunktion | keine lokale Ladefunktion | keine lokale Ladefunktion | keine lokale Ladefunktion |
+| RFID- oder App-Ladung in der Übersicht | – | – | – | – |
 | Gültige Karte während lokaler Ladung | Ladevorgang beenden | – | – | – |
+| AutoCharge in der CCS- oder gemeinsamen Ladeübersicht | – | Stoppdialog öffnen | – | – |
+| AutoCharge-Rückfrage | Nur CCS beenden | Zurück | – | – |
 
 Nicht belegte Tasten werden nicht als aktive Funktion dargestellt. In der
 Bereitschaftsansicht werden deshalb weder Pfeile noch Softkey-Hinweise angezeigt.
-Während des normalen Ladebildschirms bleiben alle vier Gerätetasten ohne Stop-/
-Fortsetzen-Beschriftung. Nach dem anfänglichen Login läuft der Ladebildschirm normal weiter.
+Bei RFID läuft der Ladebildschirm nach dem anfänglichen Login normal weiter.
 Erst wenn EVCSD abgemeldet hat und die passende RFID-Karte erneut den
 `ChargeInfo.loggedIn`-Status setzt, zeigt die UI `KARTE ERKANNT` mit dem
 roten Softkey `LADEVORGANG ABBRECHEN` oben links. Das Vorhalten der Karte
@@ -59,15 +60,50 @@ Nach EVCSD-Logout oder Timeout erscheint wieder die vollständige Ladeübersicht
 
 Auch wenn EVCSD während einer laufenden Session die Klasse
 `WaitingForCardChargingTimer` direkt öffnet, bleibt ohne das RFID-Statussignal
-der AC/DC-Lademonitor sichtbar. Bei einer über OCPP gestarteten Session bleibt
+der AC/DC-Lademonitor sichtbar. Bei einer per App gestarteten Session bleibt
 die Ladeübersicht auch bei einem gesetzten EVCSD-Login sichtbar; das frische
 RemoteStart-Flag verhindert dort eine lokale Stop-Aufforderung. In diesem Fall
 zeigt die Fußzeile `Zum Beenden App benutzen.`, bei einer lokalen Session
 `Zum Beenden Karte vorhalten oder App benutzen.`
 
-`MainForm` und dessen Weiterleitung der Tastencodes an EVCSD werden nicht
-verändert. Der Patch ersetzt nur die visuelle Zuordnung und Beschriftung der
-bestehenden Zustände.
+## AutoCharge an CCS beenden
+
+1. Bei dem gelben Hinweis **AutoCharge** die Taste **oben rechts** drücken und loslassen.
+2. Die rote Taste **oben links** bestätigt den Stopp für CCS. Oben rechts geht
+   es zurück. Ohne Bestätigung schließt sich die Rückfrage nach zehn Sekunden.
+3. Bei **CCS-Stopp angefordert** auf den Abschluss durch die Säule warten.
+   Die Anzeige bestätigt zunächst nur die Anforderung. Die Abrechnung erfolgt
+   mit der regulären `StopTransaction` der Säule.
+
+Jede Person an der Säule kann so eine bestätigte AutoCharge-Ladung ohne Karte
+beenden. Eine parallele Typ-2-Ladung bleibt bestehen. Die globale
+Herstelleroption `Stop.By.Any.Button` bleibt ausgeschaltet. Die Sicherheitszeile
+hat Vorrang. Bei einer Warnung erscheint der Hinweis direkt darüber.
+
+### Installation und Prüfung am Gerät
+
+Die Funktion benötigt die aktualisierte native Integration mit aktiviertem
+AutoCharge und lokalem Modbus sowie den aktualisierten UI-Patch. Beide
+Komponenten im Leerlauf einspielen. Bei alter Integration, fehlender Zuordnung
+oder unterbrochener Verbindung gibt es keine neue Tastenfreigabe.
+
+Der RFID-Pfad verbleibt bei `MainForm`. Für AutoCharge fängt ein
+`KeyEventDispatcher` die beiden Tasten im sichtbaren Ladefenster vor der normalen
+Weiterleitung ab. Die Voreinstellung berücksichtigt die Java-Tastenpaare F1/F2,
+1/2 und Ziffernblock 1/2. Die Hersteller-JAR ist im Repository nicht enthalten.
+Die Codes vor der Freigabe am Gerät prüfen. Liefert die Hardware andere
+Java-KeyCodes, in `/home/mobie/evcsd/qc45-integration.properties` die beiden
+dezimalen Codes in der Reihenfolge **oben links, oben rechts** eintragen, zum
+Beispiel `dashboard.autocharge.keys=112,113` für ausschließlich F1/F2. Danach
+die UI neu starten. `dashboard.autocharge.keys=off` deaktiviert die Bedienung
+nach Neustart der UI und die lokale Stoppfunktion nach Neustart der Integration.
+Ohne AWT-Tastenereignisse muss die Herstelleranbindung geprüft werden.
+
+Zur Abnahme eine AutoCharge-Testladung starten. Zuerst Zurück und den Ablauf
+der zehn Sekunden prüfen. Dann bestätigen und am Backend prüfen, dass genau
+die CCS-Transaktion mit dem Endzählerstand endet. Die Prüfung mit paralleler
+AC-Ladung wiederholen. Bei App- und RFID-Starts darf kein AutoCharge-Dialog
+erscheinen. Die RFID-Bestätigung mit der passenden Karte separat prüfen.
 
 ## Datenquellen des Ladebildschirms
 
@@ -153,9 +189,9 @@ insbesondere das SGS-Logo der Bereitschaftsseite, werden ebenfalls in die JAR
 siehe [`deploy/qc45-ui`](../deploy/qc45-ui/README.md).
 
 Ein eigenständiger Headless-Test kompiliert das komplette Overlay gegen
-minimal nachgebildete EVCSD-Verträge, prüft Java-7-Bytecode und rendert dreizehn
+minimal nachgebildete EVCSD-Verträge, prüft Java-7-Bytecode und rendert 17
 640×480-Vorschaubilder einschließlich Auswahl, Vorbereitung, AC/DC-Laden,
-Failback, RemoteStart und beider Bereitschaftspfade. Das eingebettete SGS-Logo muss sich dabei tatsächlich
+Failback, RemoteStart, RFID-Bestätigung, AutoCharge und beider Bereitschaftspfade. Das eingebettete SGS-Logo muss sich dabei tatsächlich
 decodieren lassen und in beiden Bereitschaftsbildern sichtbar sein:
 
 ```bash

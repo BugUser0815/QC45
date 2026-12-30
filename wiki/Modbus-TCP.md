@@ -11,8 +11,27 @@
 - FC04 – Read Input Registers (gleiche Registerabbildung)
 - FC06 – Write Single Register
 - FC16 – Write Multiple Registers
+- FC65 – AutoCharge-Bedienung nur lokal auf der Säule
 
 Nur Register **110 und 111** sind beschreibbar. Alle anderen Schreibversuche liefern Modbus Exception `02`.
+
+## Lokale AutoCharge-Bedienung
+
+Die UI verwendet auf `127.0.0.1:1502` zusätzlich die herstellerspezifische
+Funktion 65, Version 1, Unit 1. Beide Socket-Adressen müssen Loopback-Adressen
+sein. Für LAN-Clients bleibt die Funktion gesperrt. Die Schreibregister für
+evcc und die Sicherheitsdiagnose auf Port 1503 bleiben unverändert.
+
+Die UI fragt bei aktiver CCS-Ladung ein sitzungsgebundenes Zufallsticket ab.
+Nur die bestätigte, von AutoCharge selbst gestartete Transaktion an Anschluss
+2 erhält eines. Nach mehr als 2,5 Sekunden ohne Aktualisierung, bei einer
+anderen Sitzung oder nach Verwendung verfällt es. Die Bestätigung enthält
+keine vom Client wählbare Anschlussnummer oder Fahrzeugkennung. Die Integration
+prüft erneut, ob sie genau die aktive Transaktion selbst per AutoCharge
+gestartet hat. Erst dann ruft sie das native `abortCharge` mit der passenden Transaktionskennung auf. Die Säule
+meldet das tatsächliche Ende mit `StopTransaction`. Der lokale Rechner ist
+die Vertrauensgrenze. Andere lokale Prozesse mit Zugriff auf diesen Port
+können die Bedienfunktion ebenfalls aufrufen.
 
 ## Registerübersicht
 

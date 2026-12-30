@@ -31,15 +31,20 @@ links und unten rechts gebunden:
 | Einstellungen oder Sprache | Bestätigen | Nach oben | Zurück | Nach unten |
 | Diagnose | unbelegt | unbelegt | Zurück | unbelegt |
 | Bereitschaftsanzeige | beliebige Taste öffnet die Anschlussauswahl | wie links | wie links | wie links |
-| Laufende Ladung | keine lokale Funktion | keine lokale Funktion | keine lokale Funktion | keine lokale Funktion |
+| App- oder RFID-Ladung in der Übersicht | unbelegt | unbelegt | unbelegt | unbelegt |
+| Passende RFID-Karte erneut erkannt | Ladung beenden | unbelegt | unbelegt | unbelegt |
+| Bestätigtes AutoCharge an CCS | unbelegt | Stoppdialog öffnen | unbelegt | unbelegt |
+| AutoCharge-Rückfrage | CCS beenden | Zurück | unbelegt | unbelegt |
 
-Unbelegte Tasten erhalten keine aktive Fläche. Die laufende Ladung zeigt
-bewusst keine Stop- oder Fortsetzen-Funktion an. Die Session wird per Karte oder
-App beendet.
+Bei AutoCharge oben rechts drücken, loslassen und innerhalb von zehn Sekunden
+oben links bestätigen. Erneutes Drücken oben rechts oder Abwarten lässt die
+Ladung weiterlaufen. Auch bei gemeinsamer Anzeige mit AC betrifft die Anforderung
+nur CCS. Eine App-Ladung wird weiterhin per App beendet. Die RFID-Bestätigung
+läuft über die Herstellersteuerung.
 
-Die Tastenerfassung selbst verbleibt unverändert in der originalen EVCSD-UI:
-`MainForm` übergibt die Tastencodes weiterhin an die bestehende
-Zustandsmaschine. Der Patch ändert ausschließlich Darstellung und Beschriftung.
+Die AutoCharge-Bedienung benötigt die passende native Integration und
+Java-Tastenereignisse der beiden oberen Gerätetasten. Siehe
+[Konfiguration und Abnahme](https://github.com/BugUser0815/QC45/tree/main/ui-patch#autocharge-an-ccs-beenden).
 
 ## Aktiver Ladevorgang und Load Balancing
 
@@ -57,8 +62,8 @@ nebeneinander dar. Für beide Ladearten werden angezeigt:
 Zusätzlich bleiben DC-Fahrzeug-SoC, AC/DC-Gesamtleistung, gemeinsame
 Sessionenergie, ladeartspezifische Zeit und Akkuboost-SoC sichtbar. Die
 Fußzeile unterscheidet faire gemeinsame Zuteilung, bedarfsgerechte Umverteilung
-und Sicherheitszustände. Der rote Bereich ist kein lokaler Stop-Taster, sondern
-trägt ausschließlich den Hinweis `Zum Beenden Karte vorhalten oder App benutzen.`
+und Sicherheitszustände. Die Fußzeile erklärt je nach Startart, wie sich die
+Ladung per Karte, App oder über die oberen Tasten beenden lässt.
 Bei einer ungültigen Sicherheitskonfiguration zeigt die Kopfzeile
 `KONFIGURATION`; AC und DC bleiben dabei sichtbar auf 0 kW begrenzt, während
 die OCPP-Kommunikation weiterlaufen kann.
