@@ -33,6 +33,9 @@ autocharge.authorizeTimeoutMs=10000
 
 # Dashboard / Akkuboost
 dashboard.akkuboost.url=http://10.0.20.131:7070
+# Optional Java KeyEvent codes for upper left (confirm) and upper right (open/back).
+# Example for F1/F2 only. Use off to disable local AutoCharge stops.
+# dashboard.autocharge.keys=112,113
 
 # evcc / local load management
 # DC remains regulated. Type2/AC power is set directly in the original QC45;

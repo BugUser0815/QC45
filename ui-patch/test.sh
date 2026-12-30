@@ -64,7 +64,11 @@ java -Djava.awt.headless=true -cp "$patched_jar:$runner_classes" \
     "$preview_dir/prepare-ccs.png" \
     "$preview_dir/prepare-chademo.png" \
     "$preview_dir/prepare-type2.png" \
-    "$preview_dir/remote-start-overview.png"
+    "$preview_dir/remote-start-overview.png" \
+    "$preview_dir/rfid-stop-confirmation.png" \
+    "$preview_dir/autocharge-overview.png" \
+    "$preview_dir/autocharge-stop-confirmation.png" \
+    "$preview_dir/autocharge-stop-requested.png"
 
 class_header=$(od -An -t u1 -j 6 -N 2 \
     "$script_dir/target/classes/pt/efacec/es/evcsd/ui/WaitingForCardChargingTimer.class")
@@ -89,3 +93,7 @@ echo "$preview_dir/prepare-ccs.png"
 echo "$preview_dir/prepare-chademo.png"
 echo "$preview_dir/prepare-type2.png"
 echo "$preview_dir/remote-start-overview.png"
+echo "$preview_dir/rfid-stop-confirmation.png"
+echo "$preview_dir/autocharge-overview.png"
+echo "$preview_dir/autocharge-stop-confirmation.png"
+echo "$preview_dir/autocharge-stop-requested.png"

@@ -58,6 +58,11 @@ public final class ModbusServer extends Thread {
     private final Set<Socket> clients = new HashSet<Socket>();
     private volatile boolean running = true;
     private volatile ServerSocket serverSocket;
+    private volatile AutoChargeStop autoChargeStop;
+
+    void enableAutoChargeStop(FleetAutoCharge policy) {
+        autoChargeStop = new AutoChargeStop(station, policy);
+    }
     private volatile long lastChargingScreenDiagnosticMs;
 
     public ModbusServer(ReflectionQC45 station, ChargingLimitCoordinator limits,
@@ -152,7 +157,7 @@ public final class ModbusServer extends Thread {
 
             byte[] result;
             try {
-                result = process(pdu);
+                result = process(pdu, unit, socket.getInetAddress(), socket.getLocalAddress());
             } catch (ModbusException e) {
                 int fc = pdu.length == 0 ? 0 : pdu[0] & 0xff;
                 result = new byte[] { (byte)(fc | 0x80), (byte)e.code };
@@ -173,12 +178,19 @@ public final class ModbusServer extends Thread {
         }
     }
 
-    private byte[] process(byte[] pdu) throws Exception {
+    byte[] process(byte[] pdu, int unit, InetAddress peer, InetAddress local) throws Exception {
         if (pdu.length < 1) throw new ModbusException(3);
         int fc = pdu[0] & 0xff;
         if (fc == 3 || fc == 4) return read(fc, pdu);
         if (fc == 6) return writeSingle(pdu);
         if (fc == 16) return writeMultiple(pdu);
+        // Private function, never reachable by evcc or other allowed LAN clients.
+        AutoChargeStop stop = autoChargeStop;
+        if (fc == AutoChargeStop.FUNCTION && unit == 1 && peer.isLoopbackAddress()
+                && local.isLoopbackAddress() && running && stop != null) {
+            if (!AutoChargeStop.valid(pdu)) throw new ModbusException(3);
+            return stop.exchange(pdu, System.nanoTime());
+        }
         throw new ModbusException(1);
     }
 
